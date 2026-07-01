@@ -3,7 +3,7 @@ import uuid
 
 class SapUserService:
 
-    ALLOWED_ROLES = {"Admin", "Finance"}
+    ALLOWED_ROLES = {"Admin", "Finance","Store"}
 
     @staticmethod
     async def save_user(conn, tenant_schema: str, data: dict):

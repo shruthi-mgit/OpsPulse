@@ -37,6 +37,7 @@ class LogService:
         schema_id,
         type,
         msg,
+        created_by,
         payload=None
     ):
 
@@ -47,6 +48,7 @@ class LogService:
             schema_id,
             type,
             msg,
+            created_by,
             payload
         )
 
@@ -60,6 +62,7 @@ class LogService:
         schema_id,
         type,
         msg,
+        created_by,
         payload=None
     ):
 
@@ -70,6 +73,7 @@ class LogService:
             schema_id,
             type,
             msg,
+            created_by,
             payload
         )
 
@@ -91,6 +95,7 @@ class LogService:
                     executed_at,
                     type,
                     success_desc,
+                    created_by,
                     json
                 FROM "{schema}".ik_success
             """
@@ -138,6 +143,7 @@ class LogService:
                     executed_at,
                     type,
                     error_desc,
+                    created_by,
                     json
                 FROM "{schema}".ik_error
             """

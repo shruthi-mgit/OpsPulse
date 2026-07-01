@@ -18,8 +18,8 @@ async def get_success_logs(
     role = current_user.get("role")
 
     # 🔴 ONLY ADMIN
-    if role != "Finance":
-        raise HTTPException(403, "Only Admin can view logs")
+    # if role != "Finance":
+    #     raise HTTPException(403, "Only Admin can view logs")
 
     async with pool.acquire() as conn:
         tenant_schema = current_user.get("company_schema")
@@ -44,8 +44,8 @@ async def get_error_logs(
     role = current_user.get("role")
 
     
-    if role != "Finance":
-        raise HTTPException(403, "Only Admin can view logs")
+    # if role != "Finance":
+    #     raise HTTPException(403, "Only Admin can view logs")
 
     async with pool.acquire() as conn:
         tenant_schema = current_user.get("company_schema")
@@ -70,8 +70,8 @@ async def get_scheduler_jobs(
     pool=Depends(get_db_pool),
     current_user: dict = Depends(get_current_user),
 ):
-    if current_user.get("role") != "Admin":
-        raise HTTPException(403, "Only Admin can view scheduler jobs")
+    # if current_user.get("role") != "Admin":
+    #     raise HTTPException(403, "Only Admin can view scheduler jobs")
 
     schema = current_user.get("company_schema")
 

@@ -11,6 +11,7 @@ from app.user_master.user_repository import TenantUserRepository
 from app.user_master.user_repository import UserRepository
 from app.user_master.user_email_service import send_user_onboard_email
 from app.user_master.user_email_service import send_reset_otp_email
+import json
 
 
 class UserService:
@@ -120,9 +121,16 @@ class UserService:
                 schema_id,
                 global_user["user_id"]
             )
+            module_ids = []
 
             if not tenant_user:
                 raise HTTPException(401, "Tenant user not found")
+
+            if tenant_user.get("module_ids"):
+                if isinstance(tenant_user["module_ids"], str):
+                    module_ids = json.loads(tenant_user["module_ids"])
+                else:
+                    module_ids = tenant_user["module_ids"]
 
             # -----------------------------
             # TENANT USER ACTIVE CHECK
@@ -158,7 +166,8 @@ class UserService:
                     "token": token,
                     "role": role,
                     "schema": schema_id,
-                    "global_user_id": global_user["global_user_id"]
+                    "global_user_id": global_user["global_user_id"],
+                    "module_ids": module_ids
                 }
 
             # ==========================================================
@@ -171,7 +180,8 @@ class UserService:
                 "token_type": "Bearer",
                 "role": role,
                 "schema": schema_id,
-                "global_user_id": global_user["global_user_id"]
+                "global_user_id": global_user["global_user_id"],
+                "module_ids": module_ids
             }
             
                     
@@ -424,78 +434,90 @@ class UserService:
         if role not in ["Admin", "SuperAdmin"]:
             raise HTTPException(403, "Permission denied")
 
-        # ✅ clean payload
-        data_dict = {
-            k: v for k, v in payload.dict(exclude_unset=True).items()
-            if v is not None
-        }
+        # Only include fields actually sent by the client
+        data_dict = payload.dict(
+            exclude_unset=True,
+            exclude_none=True
+        )
 
         if not data_dict:
             raise HTTPException(400, "No fields to update")
 
-        async with db_pool.acquire() as conn:
-            async with conn.transaction():
+        print("DATA_DICT =", data_dict)
 
-                # -----------------------------
-                # check user exists
-                # -----------------------------
-                user = await TenantUserRepository.get_user(
-                    conn,
-                    tenant_schema,
-                    user_id
-                )
+        try:
+            async with db_pool.acquire() as conn:
+                async with conn.transaction():
 
-                if not user:
-                    raise HTTPException(404, "User not found")
-
-                # -----------------------------
-                # role validation
-                # -----------------------------
-                if "role" in data_dict:
-                    if data_dict["role"] not in ["Admin", "Finance"]:
-                        raise HTTPException(400, "Invalid role")
-
-                # -----------------------------
-                # branch validation
-                # -----------------------------
-                if "branch_id" in data_dict:
-
-                    branch = await TenantUserRepository.validate_branch(
+                    # Check user exists
+                    user = await TenantUserRepository.get_user(
                         conn,
                         tenant_schema,
-                        data_dict["branch_id"]
+                        user_id
                     )
 
-                    if not branch:
-                        raise HTTPException(400, "Invalid branch_id")
+                    if not user:
+                        raise HTTPException(404, "User not found")
 
-                # -----------------------------
-                # update tenant user
-                # -----------------------------
-                await TenantUserRepository.update_tenant_user(
-                    conn,
-                    tenant_schema,
-                    user_id,
-                    data_dict
+                    # Role validation
+                    if "role" in data_dict:
+                        if data_dict["role"] not in ["Admin", "Finance", "Store"]:
+                            raise HTTPException(400, "Invalid role")
+
+                    # Branch validation
+                    if "branch_id" in data_dict:
+                        branch = await TenantUserRepository.validate_branch(
+                            conn,
+                            tenant_schema,
+                            data_dict["branch_id"]
+                        )
+
+                        if not branch:
+                            raise HTTPException(400, "Invalid branch_id")
+
+                    # Update tenant user
+                    await TenantUserRepository.update_tenant_user(
+                        conn,
+                        tenant_schema,
+                        user_id,
+                        data_dict
+                    )
+
+                    # Update global user
+                    await TenantUserRepository.update_global_user(
+                        conn,
+                        user_id,
+                        data_dict
+                    )
+
+            return {
+                "status": "success",
+                "message": "Tenant user updated successfully"
+            }
+
+        except asyncpg.UniqueViolationError as e:
+
+            # Duplicate email
+            if "ik_global_users_email_key" in str(e):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Email already exists."
                 )
 
-                # -----------------------------
-                # update global user
-                # -----------------------------
-                await TenantUserRepository.update_global_user(
-                    conn,
-                    user_id,
-                    data_dict
-                )
+            raise HTTPException(
+                status_code=400,
+                detail="Duplicate data found."
+            )
 
-        return {
-            "status": "success",
-            "message": "Tenant user updated successfully"
-        }
+        except HTTPException:
+            raise
 
-
-
-
+        except Exception as e:
+            print("Update Tenant User Error:", e)
+            raise HTTPException(
+                status_code=500,
+                detail="Internal Server Error"
+            )
 class TenantUserService:
 
     @staticmethod
@@ -545,7 +567,7 @@ class TenantUserService:
                 if exists:
                     raise HTTPException(400, "Email already exists") 
 
-                if data.role not in ["Admin", "Finance"]:
+                if data.role not in ["Admin", "Finance", "Store"]:
                     raise HTTPException(400, "Invalid role")           
                 # -----------------------------
                 # branch validation
@@ -627,6 +649,7 @@ class TenantUserService:
                         last_name,
                         email,
                         role,
+                        module_ids,
                         password,
                         is_active,
                         mobile_number,
@@ -637,13 +660,14 @@ class TenantUserService:
                         updated_by
                     )
                     VALUES
-                    ($1,$2,$3,$4,$5,$6,TRUE,$7,$8,$9,$10,$11,$12)
+                    ($1,$2,$3,$4,$5,$6,$7,TRUE,$8,$9,$10,$11,$12,$13)
                     """,
                     user_id,
                     data.first_name,
                     data.last_name,
                     data.email,
                     data.role,
+                    json.dumps(data.module_ids),
                     hashed_password,
                     data.mobile_number,
                     tenant_schema,
@@ -762,7 +786,33 @@ class TenantUserService:
             "schema_id": schema_id,
             "count": len(users),
             "users": users
-            }      
+            }    
+
+    @staticmethod
+    async def get_modules(request, db_pool):
+
+        role = getattr(request.state, "role", "ANONYMOUS")
+
+        if role not in ["SuperAdmin", "Admin"]:
+            raise HTTPException(403, "Permission denied")
+
+        async with db_pool.acquire() as conn:
+
+            rows = await TenantUserRepository.get_modules(conn)
+
+        modules = [
+            {
+                "module_id": row["global_module_id"],
+                "module_name": row["global_module_name"]
+            }
+            for row in rows
+        ]
+
+        return {
+            "status": "success",
+            "count": len(modules),
+            "modules": modules
+        }  
 
 
-    
+        

@@ -41,6 +41,7 @@ class LogRepository:
         schema_id,
         type,
         msg,
+        created_by,
         payload=None
     ):
 
@@ -57,16 +58,18 @@ class LogRepository:
                 executed_at,
                 type,
                 error_desc,
-                json
+                json,
+                created_by
             )
-            VALUES ($1,$2,$3,$4,$5,$6)
+            VALUES ($1,$2,$3,$4,$5,$6,$7)
         ''',
             error_id,
             schema_id,
             datetime.now(),
             type,
             msg,
-            json.dumps(payload) if payload else None
+            json.dumps(payload) if payload else None,
+            created_by
         )
 
     # =========================
@@ -78,6 +81,7 @@ class LogRepository:
         schema_id,
         type,
         msg,
+        created_by,
         payload=None
     ):
 
@@ -95,9 +99,10 @@ class LogRepository:
                 type,
                 last_sync_at,
                 success_desc,
-                json
+                json,
+                created_by
             )
-            VALUES ($1,$2,$3,$4,$5,$6,$7)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
         ''',
             success_id,
             schema_id,
@@ -105,6 +110,7 @@ class LogRepository:
             type,
             datetime.now(),
             msg,
-            json.dumps(payload) if payload else None
+            json.dumps(payload) if payload else None,
+            created_by
         )
 

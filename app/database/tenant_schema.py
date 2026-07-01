@@ -94,6 +94,12 @@ async def create_tenant_schema(conn, tenant_schema: str):
         "{tenant_schema}".ik_merchant_seq
         START 1;
     ''')
+
+    await conn.execute(f'''
+        CREATE SEQUENCE IF NOT EXISTS
+        "{tenant_schema}".ik_inventory_transfer_bin_seq
+        START 1;
+    ''')
     # ------------------------------------------------------
     # TENANT USERS
     # ------------------------------------------------------
@@ -107,6 +113,8 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
             email VARCHAR(100) NOT NULL,
             role VARCHAR(50),
+
+            module_ids JSONB,
 
             password VARCHAR(255) NOT NULL,
             is_active BOOLEAN DEFAULT TRUE,
@@ -127,7 +135,7 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
         );
     ''')
-    
+        
     # ------------------------------------------------------
     # BRANCH TABLE
     # ------------------------------------------------------
@@ -592,12 +600,17 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
             json TEXT,
 
+            created_by VARCHAR(255) NOT NULL,
+
             CONSTRAINT fk_error_schema
                 FOREIGN KEY (schema_id)
-                REFERENCES ik_opspulse_b1.ik_config(schema_id)
+                REFERENCES ik_opspulse_b1.ik_config(schema_id),
+
+            CONSTRAINT fk_error_created_by
+                FOREIGN KEY (created_by)
+                REFERENCES "{tenant_schema}".ik_users(user_id)
 
         );
-
 
         -- =========================================
         -- SUCCESS TABLE
@@ -619,9 +632,15 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
             json TEXT,
 
+            created_by VARCHAR(255) NOT NULL,
+
             CONSTRAINT fk_success_schema
                 FOREIGN KEY (schema_id)
-                REFERENCES ik_opspulse_b1.ik_config(schema_id)
+                REFERENCES ik_opspulse_b1.ik_config(schema_id),
+
+            CONSTRAINT fk_success_created_by
+                FOREIGN KEY (created_by)
+                REFERENCES "{tenant_schema}".ik_users(user_id)
 
         );
 
@@ -1450,6 +1469,81 @@ async def create_tenant_schema(conn, tenant_schema: str):
                 FOREIGN KEY (it_id)
                 REFERENCES "{tenant_schema}".ik_it_header(it_id)
                 ON DELETE CASCADE
+
+        );
+    ''')
+
+    await conn.execute(f'''
+        CREATE TABLE IF NOT EXISTS "{tenant_schema}".ik_it_bin_line (
+
+            it_bin_line_id VARCHAR(25) PRIMARY KEY,
+
+            it_id VARCHAR(25) NOT NULL,
+
+            it_item_line_id VARCHAR(25) NOT NULL,
+
+            is_serial VARCHAR(5) DEFAULT 'No',
+
+            is_batch VARCHAR(5) DEFAULT 'No',
+
+            it_srbt_line_id VARCHAR(25),
+
+            direction VARCHAR(2) NOT NULL,
+
+            wh_code VARCHAR(50) NOT NULL,
+
+            bin_id INTEGER NOT NULL,
+
+            qty DECIMAL(19,6) NOT NULL DEFAULT 0,
+
+            created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+
+            created_by VARCHAR(25) NOT NULL,
+
+            updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+
+            updated_by VARCHAR(25) NOT NULL,
+
+            schema_id VARCHAR(25) NOT NULL,
+
+            CONSTRAINT chk_it_bin_direction
+                CHECK (direction IN ('0','1')),
+
+            CONSTRAINT chk_it_bin_serial
+                CHECK (is_serial IN ('Yes','No')),
+
+            CONSTRAINT chk_it_bin_batch
+                CHECK (is_batch IN ('Yes','No')),
+
+            CONSTRAINT fk_it_bin_header
+                FOREIGN KEY (it_id)
+                REFERENCES "{tenant_schema}".ik_it_header(it_id)
+                ON DELETE CASCADE,
+
+            CONSTRAINT fk_it_bin_item_line
+                FOREIGN KEY (it_item_line_id)
+                REFERENCES "{tenant_schema}".ik_it_item_line(it_item_line_id)
+                ON DELETE CASCADE,
+
+            CONSTRAINT fk_it_bin_warehouse
+                FOREIGN KEY (wh_code)
+                REFERENCES "{tenant_schema}".ik_warehouse(warehouse_code),
+
+            CONSTRAINT fk_it_bin_bin
+                FOREIGN KEY (bin_id)
+                REFERENCES "{tenant_schema}".ik_bin(bin_id),
+
+            CONSTRAINT fk_it_bin_created_by
+                FOREIGN KEY (created_by)
+                REFERENCES "{tenant_schema}".ik_users(user_id),
+
+            CONSTRAINT fk_it_bin_updated_by
+                FOREIGN KEY (updated_by)
+                REFERENCES "{tenant_schema}".ik_users(user_id),
+
+            CONSTRAINT fk_it_bin_schema
+                FOREIGN KEY (schema_id)
+                REFERENCES ik_opspulse_b1.ik_config(schema_id)
 
         );
     ''')

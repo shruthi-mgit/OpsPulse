@@ -7,7 +7,7 @@ from datetime import datetime
 from datetime import date
 from app.scheduler.log_service import LogService
 from fastapi.responses import JSONResponse
-
+import traceback
 logger = logging.getLogger("sap-payment-service")
 
 import json
@@ -54,22 +54,27 @@ async def generate_id(conn, tenant_schema, seq_name, prefix):
     seq = await conn.fetchval(
         f'SELECT nextval(\'"{tenant_schema}".{seq_name}\')'
     )
-
+    print("=" * 80)
+    print(f"GENERATE_ID CALLED -> {prefix}{seq}")
+    traceback.print_stack(limit=8)
+    print("=" * 80)
     return f"{prefix}{seq}"
 
 async def generate_error_id(conn, tenant_schema):
-    last_id = await conn.fetchval(f'''
-        SELECT error_id FROM "{tenant_schema}".ik_error
-        ORDER BY error_id DESC
-        LIMIT 1
-    ''')
 
-    if last_id:
-        num = int(last_id.split("_")[1]) + 1
-    else:
-        num = 1
+    last_no = await conn.fetchval(f"""
+        SELECT COALESCE(
+            MAX(
+                CAST(
+                    SPLIT_PART(error_id, '_', 2) AS INTEGER
+                )
+            ),
+            0
+        )
+        FROM "{tenant_schema}".ik_error
+    """)
 
-    return f"ERROR_{num}"
+    return f"ERROR_{last_no + 1}"
 
 class SapPaymentService:
 
@@ -611,36 +616,6 @@ class SapPaymentService:
                     "message": "Failed to fetch branches"
                 }
             )
-    # @staticmethod
-    # def get_check_account(bank_code, bank_name, gl_accounts):
-
-    #     # ✅ PRIORITY 1: Use BankCode (BEST MATCH)
-    #     if bank_code:
-    #         bank_code = bank_code.lower()
-
-    #         for acc in gl_accounts:
-    #             acc_name = acc["account_name"].lower()
-
-    #             # Example: SBIN → match "state bank of india"
-    #             if bank_code in acc_name:
-    #                 return acc["account_code"]
-
-    #             # Example: DEUT0019 → match last 4 digits (0019)
-    #             if len(bank_code) >= 4:
-    #                 suffix = bank_code[-4:]
-    #                 if suffix in acc_name:
-    #                     return acc["account_code"]
-
-        # ✅ PRIORITY 2: fallback to BankName
-        # if bank_name:
-        #     bank_name_lower = bank_name.lower()
-
-        #     for acc in gl_accounts:
-        #         if bank_name_lower in acc["account_name"].lower():
-        #             return acc["account_code"]
-
-        # return None
-
 
 
     @staticmethod
@@ -687,6 +662,8 @@ class SapPaymentService:
                 )
 
                 user_remark = (data.get("remarks") or "").strip()
+
+                journal_remarks = (data.get("journal_remarks") or "").strip()
 
                 system_remark = ""
 
@@ -800,6 +777,7 @@ class SapPaymentService:
                         customer_name,
                         payment_type,
                         remarks,
+                        journal_remarks,
                         status,
                         created_by,
                         updated_by,
@@ -814,9 +792,9 @@ class SapPaymentService:
                     )
                     VALUES
                     (
-                        $1,$2,$3,$4,$5,$6,
+                        $1,$2,$3,$4,$5,$6,$7,
                         'Open',
-                        $7,$7,$8,$9,$10,$11,$12,$13,$14,$15
+                        $8,$8,$9,$10,$11,$12,$13,$14,$15,$16
                     )
                 ''',
                     payment_id,
@@ -825,6 +803,7 @@ class SapPaymentService:
                     data.get("customer_name") if payment_type_ui == "Customer" else None,
                     payment_type_ui,
                     final_remarks,
+                    journal_remarks,
                     user_id,
                     tenant_schema,
                     expected_total,
@@ -898,7 +877,11 @@ class SapPaymentService:
                         "BPLID": int(branch_id),
                         "BPLName": branch_name,
                         "Remarks": final_remarks
+                        # "JournalRemarks": journal_remarks
                     }
+
+                    if journal_remarks:
+                        sap_payload["JournalRemarks"] = journal_remarks
 
                     if not is_on_account:
 
@@ -920,6 +903,7 @@ class SapPaymentService:
                         "DueDate": payment_date_str,
                         "BPLID": int(branch_id),
                         "Remarks": final_remarks,
+                        "JournalRemarks": journal_remarks,
                         "PaymentAccounts": [
                             {
                                 "AccountCode": acc["account_id"],
@@ -1091,7 +1075,8 @@ class SapPaymentService:
                         schema_id=tenant_schema,
                         type="IncomingPayment",
                         msg=f"Incoming Payment Posted : {payment_id}",
-                        payload=sap_payload
+                        payload=sap_payload,
+                        created_by=current_user["user_id"]
                     )
                     
 
@@ -1146,7 +1131,8 @@ class SapPaymentService:
                                 schema_id=tenant_schema,
                                 type="IncomingPayment",
                                 msg=error_msg,
-                                payload=sap_payload
+                                payload=sap_payload,
+                                created_by=current_user["user_id"]
                             )
 
                     except Exception as log_ex:
@@ -1224,7 +1210,16 @@ class SapPaymentService:
                         status_code=400,
                         detail="branch_id is required"
                     )
+                user_remark = (data.get("remarks") or "").strip()
+                journal_remarks = (data.get("journal_remarks") or "").strip()
 
+
+                system_remark = ""
+
+                final_remarks = system_remark
+
+                if user_remark:
+                    final_remarks += f" - {user_remark}"
                 # -------------------------
                 # CALCULATE TOTALS
                 # -------------------------
@@ -1306,7 +1301,7 @@ class SapPaymentService:
                     (
                         payment_id, payment_date,
                         vendor_id, vendor_name,
-                        payment_type, remarks,
+                        payment_type, remarks, journal_remarks,
                         status, created_by, updated_by,
                         schema_id, document_total,
                         is_payment_onaccount,
@@ -1316,15 +1311,20 @@ class SapPaymentService:
                         control_account_id
             
                     )
-                    VALUES ($1, CURRENT_DATE, $2, $3, $4, $5,
-                            'Open', $6, $6, $7, $8,
-                            $9, $10, $11, $12, $13)
+                    VALUES (
+                        $1, CURRENT_DATE,
+                        $2, $3, $4, $5, $6,
+                        'Open',
+                        $7, $7, $8, $9,
+                        $10, $11, $12, $13, $14
+                    )
                 ''',
                     payment_id,
                     data.get("vendor_id") if payment_type == "Vendor" else None,
                     data.get("vendor_name") if payment_type == "Vendor" else None,
                     payment_type,
                     data.get("remarks"),
+                    journal_remarks,
                     user_id,
                     tenant_schema,
                     total_amount,
@@ -1398,14 +1398,7 @@ class SapPaymentService:
                 # -------------------------
                 payment_date = data.get("payment_date")
 
-                user_remark = (data.get("remarks") or "").strip()
-
-                system_remark = ""
-
-                final_remarks = system_remark
-
-                if user_remark:
-                    final_remarks += f" - {user_remark}"
+                
 
                 sap_payload = {
                     "DocType": "rSupplier" if payment_type == "Vendor" else "rAccount",
@@ -1416,6 +1409,8 @@ class SapPaymentService:
                     "BPLName": branch_name,
                     "Remarks": final_remarks 
                 }
+                if journal_remarks:
+                    sap_payload["JournalRemarks"] = journal_remarks
 
 
                 if payment_type == "Vendor":
@@ -1644,7 +1639,8 @@ class SapPaymentService:
                         schema_id=tenant_schema,
                         type="OutgoingPayment",
                         msg=f"Outgoing Payment Posted : {payment_id}",
-                        payload=sap_res
+                        payload=sap_res,
+                        created_by=current_user["user_id"]
                     )
 
 
@@ -1699,7 +1695,8 @@ class SapPaymentService:
                                 schema_id=tenant_schema,
                                 type="OutgoingPayment",
                                 msg=error_msg,
-                                payload=sap_payload
+                                payload=sap_payload,
+                                created_by=current_user["user_id"]
                             )
 
                     except Exception as log_ex:
@@ -2535,6 +2532,7 @@ class SapPaymentService:
     # =========================
     # CREATE INCOMING PAYMENT (SAP DIRECT)
     # =========================
+
     @staticmethod
     async def create_incoming_payment_sap(
         request,
@@ -2542,21 +2540,24 @@ class SapPaymentService:
         db_pool,
         current_user: dict
     ):
+        payment_id = payload.get("CounterReference")
+        tenant_schema = (
+            getattr(request.state, "schema", None)
+            or current_user.get("company_schema")
+        )
+
         try:
             async with db_pool.acquire() as conn:
- 
-                tenant_schema = getattr(request.state, "schema", None) \
-                    or current_user.get("company_schema")
- 
+
                 config = await get_sap_config_by_schema(
                     conn,
                     tenant_schema
                 )
-                payment_id = payload.get("CounterReference")
-                print("PAYLOAD PAYMENT ID =", payload.get("U_PaymentId"))
-                print("COUNTER REF =", payload.get("CounterReference"))
 
-                # Forward the full payload as-is to SAP
+                print("PAYLOAD PAYMENT ID =", payload.get("U_PaymentId"))
+                print("COUNTER REF =", payment_id)
+
+                # Forward full payload to SAP
                 sap_response = await SAPApiClient.post_incoming_payment(
                     config,
                     payload
@@ -2569,12 +2570,13 @@ class SapPaymentService:
                     schema_id=tenant_schema,
                     type="IncomingPayment",
                     msg=f"Incoming Payment Posted : {payment_id}",
-                    payload=payload
+                    payload=payload,
+                    created_by=current_user["user_id"]
                 )
-                if payment_id:
 
+                if payment_id:
                     await conn.execute(
-                        f'''
+                        f"""
                         UPDATE "{tenant_schema}".ik_inc_payment_header
                         SET
                             status = 'Close',
@@ -2585,13 +2587,14 @@ class SapPaymentService:
                             journal_remarks = $4,
                             updated_at = NOW()
                         WHERE payment_id = $5
-                        ''',
+                        """,
                         str(sap_response.get("DocEntry")),
                         str(sap_response.get("DocNum")),
                         sap_response.get("Series"),
                         sap_response.get("JournalRemarks"),
                         payment_id
                     )
+
                 return {
                     "status": "success",
                     "message": "Incoming payment created successfully in SAP",
@@ -2601,29 +2604,30 @@ class SapPaymentService:
                     "sap_request": payload,
                     "sap_response": sap_response
                 }
- 
+
         except HTTPException:
             raise
- 
+
         except Exception as e:
 
             error_msg = str(e)
 
+            # Update payment status
             if payment_id:
+                async with db_pool.acquire() as err_conn:
+                    await err_conn.execute(
+                        f"""
+                        UPDATE "{tenant_schema}".ik_inc_payment_header
+                        SET
+                            sap_status = 'Failed',
+                            updated_at = NOW()
+                        WHERE payment_id = $1
+                        """,
+                        payment_id
+                    )
 
-                await conn.execute(
-                    f"""
-                    UPDATE "{tenant_schema}".ik_inc_payment_header
-                    SET
-                        sap_status='Failed',
-                        updated_at=NOW()
-                    WHERE payment_id=$1
-                    """,
-                    payment_id
-                )
-
+            # Log error
             try:
-
                 async with db_pool.acquire() as log_conn:
 
                     log_service = LogService(log_conn)
@@ -2632,16 +2636,18 @@ class SapPaymentService:
                         schema=tenant_schema,
                         schema_id=tenant_schema,
                         type="IncomingPayment",
-                        msg=error_msg,
-                        payload=payload
+                        msg=extract_sap_error(error_msg),
+                        payload=payload,
+                        created_by=current_user["user_id"]
                     )
 
             except Exception as log_ex:
-
                 print("LOGGING FAILED:", str(log_ex))
 
-            raise Exception(
-                extract_sap_error(error_msg)
+            # Return proper HTTP error instead of HTTP 500
+            raise HTTPException(
+                status_code=400,
+                detail=extract_sap_error(error_msg)
             )
 
     # =========================
@@ -2832,6 +2838,7 @@ class SapPaymentService:
                     is_pay_onaccount = bool(
                         payload.get("is_payment_onaccount", False)
                     )
+                    pay_onaccount_amount = doc_total if is_pay_onaccount else 0
 
                     control_account_id = (
                         payload.get("control_account_id")
@@ -2852,6 +2859,7 @@ class SapPaymentService:
                             mode_of_payment,
                             remarks,
                             is_pay_onaccount,
+                            pay_onaccount_amount,
                             control_account_id,
                             status,
                             sap_status,
@@ -2867,9 +2875,10 @@ class SapPaymentService:
                             $1,$2,$3,$4,$5,$6,$7,
                             $8,
                             $9,
+                            $10,
                             'Draft',
                             'Pending',
-                            $10,$10,$11,$12,$13,$14
+                            $11,$11,$12,$13,$14,$15
                         )
                     ''',
 
@@ -2882,6 +2891,7 @@ class SapPaymentService:
                         remarks,
 
                         is_pay_onaccount,
+                        pay_onaccount_amount,
                         control_account_id,
 
                         user_id,

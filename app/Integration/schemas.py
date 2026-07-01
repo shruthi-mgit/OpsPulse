@@ -1,4 +1,5 @@
 from pydantic import BaseModel
+from typing import Optional
 
 
 class GenerateUPIRequest(BaseModel):
@@ -7,3 +8,4 @@ class GenerateUPIRequest(BaseModel):
     terminalId: str
     merchantTranId: str
     billNumber: str
+    payment_id: Optional[str] = None

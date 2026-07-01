@@ -1,4 +1,3 @@
-
 from fastapi import APIRouter, Depends, Request, Query
 
 from app.database import get_db_pool
@@ -7,6 +6,7 @@ from app.auth.jwt_filter import get_current_user
 from app.Integration.inventory_service import InventoryService
 import json
 from datetime import datetime
+from app.auth.module_permission import validate_module
 
 
 router = APIRouter(
@@ -194,6 +194,11 @@ async def create_stock_transfer(
     current_user = Depends(get_current_user)
 
 ):
+    await validate_module(
+        current_user,
+        db_pool,
+        "MOD004"
+    )
 
     return await InventoryService.create_stock_transfer(
         request,
@@ -272,6 +277,11 @@ async def create_inventory_transfer_request(
     db_pool=Depends(get_db_pool),
     current_user=Depends(get_current_user)
 ):
+    await validate_module(
+        current_user,
+        db_pool,
+        "MOD003"
+    )
 
     return await InventoryService.create_inventory_transfer_request(
         request=request,
@@ -568,4 +578,62 @@ async def get_branch_by_warehouse(
         return {
             "status": "success",
             "data": dict(data)
+        }
+
+@router.get("/default-bin/{whs_code}")
+async def get_default_bin_details(
+
+    request: Request,
+
+    whs_code: str,
+
+    pool=Depends(get_db_pool),
+
+    current_user=Depends(get_current_user)
+
+):
+
+    async with pool.acquire() as conn:
+
+        tenant_schema = request.state.schema
+
+        data = await InventoryService.get_default_bin_details(
+            conn=conn,
+            tenant_schema=tenant_schema,
+            whs_code=whs_code
+        )
+
+        return {
+            "status": "success",
+            "data": data
+        }
+@router.get("/bin-details-non-managed/{item_code}/{whs_code}")
+async def get_bin_details_non_managed(
+
+    request: Request,
+
+    item_code: str,
+
+    whs_code: str,
+
+    pool=Depends(get_db_pool),
+
+    current_user=Depends(get_current_user)
+
+):
+
+    async with pool.acquire() as conn:
+
+        tenant_schema = request.state.schema
+
+        data = await InventoryService.get_bin_details_non_managed(
+            conn=conn,
+            tenant_schema=tenant_schema,
+            item_code=item_code,
+            whs_code=whs_code
+        )
+
+        return {
+            "status": "success",
+            "data": data
         }

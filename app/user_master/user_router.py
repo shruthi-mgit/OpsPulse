@@ -178,3 +178,14 @@ async def activate_user(
         request,
         db_pool
     )
+
+@router.get("/modules")
+async def get_modules(
+    request: Request,
+    db_pool: asyncpg.Pool = Depends(get_db_pool)
+):
+
+    return await TenantUserService.get_modules(
+        request,
+        db_pool
+    )

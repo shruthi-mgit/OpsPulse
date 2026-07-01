@@ -82,7 +82,8 @@ async def sync_one_tenant(conn, schema_id):
                     schema,
                     schema_id,
                     "Branch",
-                    "Branch sync success"
+                    "Branch sync success",
+                    user_id
                 )
 
             except Exception as e:
@@ -91,7 +92,8 @@ async def sync_one_tenant(conn, schema_id):
                     schema,
                     schema_id,
                     "Branch",
-                    str(e)
+                    str(e),
+                    user_id
                 )
 
 
@@ -120,7 +122,8 @@ async def sync_one_tenant(conn, schema_id):
                     schema,
                     schema_id,
                     "Bank",
-                    "Bank sync success"
+                    "Bank sync success",
+                    user_id
                 )
 
             except Exception as e:
@@ -129,7 +132,8 @@ async def sync_one_tenant(conn, schema_id):
                     schema,
                     schema_id,
                     "Bank",
-                    str(e)
+                    str(e),
+                    user_id
                 )
 
 
@@ -158,7 +162,8 @@ async def sync_one_tenant(conn, schema_id):
                     schema,
                     schema_id,
                     "GLAccounts",
-                    "GL sync success"
+                    "GL sync success",
+                    user_id
                 )
 
             except Exception as e:
@@ -167,7 +172,8 @@ async def sync_one_tenant(conn, schema_id):
                     schema,
                     schema_id,
                     "GLAccounts",
-                    str(e)
+                    str(e),
+                    user_id
                 )
 
 
@@ -194,7 +200,9 @@ async def sync_one_tenant(conn, schema_id):
                     schema,
                     schema_id,
                     "Item",
-                    "Item sync success"
+                    "Item sync success",
+                    user_id
+
                 )
 
             except Exception as e:
@@ -203,7 +211,8 @@ async def sync_one_tenant(conn, schema_id):
                     schema,
                     schema_id,
                     "Item",
-                    str(e)
+                    str(e),
+                    user_id
                 )
 
 
@@ -230,7 +239,8 @@ async def sync_one_tenant(conn, schema_id):
                     schema,
                     schema_id,
                     "BusinessPartner",
-                    "BP sync success"
+                    "BP sync success",
+                    user_id
                 )
 
             except Exception as e:
@@ -239,7 +249,8 @@ async def sync_one_tenant(conn, schema_id):
                     schema,
                     schema_id,
                     "BusinessPartner",
-                    str(e)
+                    str(e),
+                    user_id
                 )
 
         
@@ -280,7 +291,8 @@ async def sync_one_tenant(conn, schema_id):
                 schema,
                 schema_id,
                 "Warehouse",
-                "Warehouse sync success"
+                "Warehouse sync success",
+                user_id
             )
 
         except Exception as e:
@@ -289,7 +301,8 @@ async def sync_one_tenant(conn, schema_id):
                 schema,
                 schema_id,
                 "Warehouse",
-                str(e)
+                str(e),
+                user_id
             )
         # ===================================
         # BIN
@@ -314,7 +327,8 @@ async def sync_one_tenant(conn, schema_id):
                 schema,
                 schema_id,
                 "Bin",
-                "Bin sync success"
+                "Bin sync success",
+                user_id
             )
 
         except Exception as e:
@@ -323,7 +337,8 @@ async def sync_one_tenant(conn, schema_id):
                 schema,
                 schema_id,
                 "Bin",
-                str(e)
+                str(e),
+                user_id
             )
 
         # ===================================
@@ -349,7 +364,8 @@ async def sync_one_tenant(conn, schema_id):
                 schema,
                 schema_id,
                 "MerchantID",
-                "Merchant ID sync success"
+                "Merchant ID sync success",
+                user_id
             )
 
         except Exception as e:
@@ -358,7 +374,8 @@ async def sync_one_tenant(conn, schema_id):
                 schema,
                 schema_id,
                 "MerchantID",
-                str(e)
+                str(e),
+                user_id
             )
         await sync_item() 
         await sync_bp()
@@ -376,7 +393,8 @@ async def sync_one_tenant(conn, schema_id):
             schema,
             schema_id,
             "GLOBAL_ERROR",
-            str(e)
+            str(e),
+            user_id
         )
 
 async def process_pending_upi_payments(db_pool):
@@ -425,6 +443,19 @@ async def process_pending_upi_payments(db_pool):
 
                 payment_id = row["payment_id"]
 
+                payment_info = await conn.fetchrow(
+                    f"""
+                    SELECT created_by
+                    FROM "{schema_id}".ik_inc_payment_header
+                    WHERE payment_id = $1
+                    """,
+                    payment_id
+                )
+
+                created_by = payment_info["created_by"]
+
+                
+
                 try:
 
                     print(
@@ -469,7 +500,6 @@ async def process_pending_upi_payments(db_pool):
                         str(sap_response.get("DocNum")),
                         payment_id
                     )
-
                     print(
                         f"PAYMENT POSTED SUCCESSFULLY : {payment_id}"
                     )
@@ -485,7 +515,8 @@ async def process_pending_upi_payments(db_pool):
                         schema_id,
                         payment_id,
                         payload if "payload" in locals() else {},
-                        str(e)
+                        str(e),
+                        created_by
                     )
 
                     continue
@@ -577,7 +608,8 @@ async def process_pending_upi_payments_by_tenant(
                     schema_id,
                     payment_id,
                     payload if "payload" in locals() else {},
-                    str(e)
+                    str(e),
+                    created_by
                 )
 
 async def log_payment_error(
@@ -585,7 +617,8 @@ async def log_payment_error(
     tenant_schema,
     payment_id,
     payload,
-    error
+    error,
+    created_by
 ):
 
     error_id = await generate_error_id(
@@ -601,20 +634,21 @@ async def log_payment_error(
             schema_id,
             type,
             error_desc,
-            json
+            json,
+            created_by
         )
         VALUES
         (
-            $1,$2,$3,$4,$5
+            $1,$2,$3,$4,$5,$6
         )
         """,
         error_id,
         tenant_schema,
         "IncomingPaymentSAP",
         f"Payment ID {payment_id} : {extract_sap_error(error)}",
-        json.dumps(payload, default=str)
+        json.dumps(payload, default=str),
+        created_by
     )
-
     await conn.execute(
         f"""
         UPDATE "{tenant_schema}".ik_inc_payment_header
@@ -693,15 +727,14 @@ def start_scheduler(db_pool):
 
     scheduler.add_job(
         process_pending_upi_payments,
-        "cron",
-        hour=4,
-        minute=55,
+        trigger="interval",
+        minutes=15,
         args=[db_pool],
         id="incoming_payment_sap_posting",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
-        misfire_grace_time=3600
+        misfire_grace_time=300
     )
 
     scheduler.start()

@@ -159,7 +159,7 @@ def send_user_onboard_email(
 
             <br>
 
-            <a href="{login_url}" 
+            <a href="https://opspulseb1.web.app/login" 
                style="background:#357ABD; color:white; padding:12px 20px; text-decoration:none; border-radius:5px;">
                🔐 Login Now
             </a>

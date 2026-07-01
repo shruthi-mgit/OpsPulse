@@ -905,21 +905,42 @@ class SAPApiClient:
             query,
             config
         )
-    # @staticmethod
-    # async def get_outgoing_gl_accounts(config):
+   
+    @staticmethod
+    async def get_default_bin_details(
+        config,
+        whs_code: str
+    ):
 
-    #     query = (
-    #         "ChartOfAccounts"
-    #         "?$select=Code,Name,ActiveAccount,Balance"
-    #         "&$filter=ActiveAccount eq 'tYES' "
-    #         "and ValidFor eq 'tYES' "
-    #         "and LockManualTransaction eq 'tNO'"
-    #     )
+        query = (
+            "SQLQueries('BINDetails_GET_V0')/List"
+            f"?WhsCode='{whs_code}'"
+        )
 
-    #     return await SAPApiClient.get_all_data(
-    #         query,
-    #         config
-    #     )
+        return await SAPApiClient.get_all_data(
+            query,
+            config
+        )
+
+
+    @staticmethod
+    async def get_bin_details_non_managed(
+        config,
+        item_code: str,
+        whs_code: str
+    ):
+
+        endpoint = (
+            f"sml.svc/IK_BINDETAILSParameters("
+            f"P_ITEMCODE='{item_code}',"
+            f"P_WHSCODE='{whs_code}'"
+            f")/IK_BINDETAILS"
+        )
+
+        return await SAPApiClient.get_all_data(
+            endpoint,
+            config
+        )
 
     @staticmethod
     async def get_bins_all(config):

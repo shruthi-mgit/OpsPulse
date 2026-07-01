@@ -362,6 +362,9 @@ class InventoryService:
                         []
                     )
 
+                    serial_line_ids = []
+                    batch_line_ids = []
+
                     await conn.execute(f"""
                         INSERT INTO
                         "{tenant_schema}".ik_it_item_line
@@ -426,6 +429,7 @@ class InventoryService:
                         serial_id = (
                             f"INTSL_{serial_seq}"
                         )
+                        serial_line_ids.append(serial_id)
 
                         await conn.execute(f"""
                             INSERT INTO
@@ -490,7 +494,7 @@ class InventoryService:
                         batch_id = (
                             f"INTBL_{batch_seq}"
                         )
-
+                        batch_line_ids.append(batch_id)
                         await conn.execute(f"""
                             INSERT INTO
                             "{tenant_schema}".ik_it_batch_line
@@ -539,6 +543,92 @@ class InventoryService:
                             tenant_schema
                         )
 
+                    bin_allocations = line.get(
+                        "StockTransferLinesBinAllocations",
+                        []
+                    )
+
+                    for bin_row in bin_allocations:
+
+                        bin_seq = await conn.fetchval(f"""
+                            SELECT nextval(
+                                '"{tenant_schema}".ik_inventory_transfer_bin_seq'
+                            )
+                        """)
+
+                        bin_line_id = f"INTBN_{bin_seq}"
+
+                        direction = (
+                            "1"
+                            if bin_row.get("BinActionType") == "batFromWarehouse"
+                            else "0"
+                        )
+
+                        is_serial = "Yes" if serials else "No"
+                        is_batch = "Yes" if batches else "No"
+
+                        baseline = bin_row.get(
+                            "SerialAndBatchNumbersBaseLine",
+                            0
+                        )
+
+                        it_srbt_line_id = None
+
+                        if serials and len(serial_line_ids) > baseline:
+                            it_srbt_line_id = serial_line_ids[baseline]
+
+                        elif batches and len(batch_line_ids) > baseline:
+                            it_srbt_line_id = batch_line_ids[baseline]
+
+                        await conn.execute(f"""
+                            INSERT INTO
+                            "{tenant_schema}".ik_it_bin_line
+                            (
+                                it_bin_line_id,
+                                it_id,
+                                it_item_line_id,
+                                is_serial,
+                                is_batch,
+                                it_srbt_line_id,
+                                direction,
+                                wh_code,
+                                bin_id,
+                                qty,
+                                created_by,
+                                updated_by,
+                                schema_id
+                            )
+                            VALUES
+                            (
+                                $1,$2,$3,$4,$5,
+                                $6,$7,$8,$9,$10,
+                                $11,$11,$12
+                            )
+                        """,
+
+                            bin_line_id,
+                            transfer_id,
+                            line_id,
+
+                            is_serial,
+                            is_batch,
+
+                            it_srbt_line_id,
+
+                            direction,
+
+                            line.get("FromWarehouseCode")
+                            if direction == "1"
+                            else line.get("WarehouseCode"),
+
+                            bin_row.get("BinAbsEntry"),
+
+                            bin_row.get("Quantity"),
+
+                            user_id,
+                            tenant_schema
+                        )
+
                 # =====================================
                 # POST TO SAP
                 # =====================================
@@ -571,7 +661,8 @@ class InventoryService:
                         schema_id=tenant_schema,
                         type="StockTransfer",
                         msg=f"Stock Transfer Posted : {transfer_id}",
-                        payload=sap_payload
+                        payload=sap_payload,
+                        created_by=current_user["user_id"]
                     )
 
                     print("===================================")
@@ -648,7 +739,8 @@ class InventoryService:
                                 schema_id=tenant_schema,
                                 type="StockTransfer",
                                 msg=error_msg,
-                                payload=sap_payload
+                                payload=sap_payload,
+                                created_by=current_user["user_id"]
                             )
 
                     except Exception as log_ex:
@@ -1022,7 +1114,8 @@ class InventoryService:
                         schema_id=tenant_schema,
                         type="InventoryTransferRequest",
                         msg=f"Inventory Transfer Request Posted : {itr_id}",
-                        payload=data
+                        payload=data,
+                        created_by=current_user["user_id"]
                     )
 
                     print("SAP RESPONSE =", sap_response)
@@ -1080,7 +1173,8 @@ class InventoryService:
                                 schema_id=tenant_schema,
                                 type="InventoryTransferRequest",
                                 msg=error_msg,
-                                payload=data
+                                payload=data,
+                                created_by=current_user["user_id"]
                             )
 
                     except Exception as log_ex:
@@ -1856,3 +1950,40 @@ class InventoryService:
             "header": header_data,
             "lines": line_data
         }
+
+    @staticmethod
+    async def get_default_bin_details(
+        conn,
+        tenant_schema: str,
+        whs_code: str
+    ):
+
+        config = await get_sap_config_by_schema(
+            conn,
+            tenant_schema
+        )
+
+        return await SAPApiClient.get_default_bin_details(
+            config,
+            whs_code
+        )
+
+
+    @staticmethod
+    async def get_bin_details_non_managed(
+        conn,
+        tenant_schema: str,
+        item_code: str,
+        whs_code: str
+    ):
+
+        config = await get_sap_config_by_schema(
+            conn,
+            tenant_schema
+        )
+
+        return await SAPApiClient.get_bin_details_non_managed(
+            config,
+            item_code,
+            whs_code
+        )

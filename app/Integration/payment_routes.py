@@ -4,6 +4,7 @@ from app.Integration.payment_service import SapPaymentService
 from app.database import get_db_pool
 from app.auth.jwt_filter import get_current_user
 from fastapi import Query
+from app.auth.module_permission import validate_module
 
 
 router = APIRouter(prefix="/payment", tags=["Payments"])
@@ -15,7 +16,7 @@ def check_finance_access(request: Request):
 
     role = getattr(request.state, "role", None)
 
-    if role not in ["Finance", "Admin"]:
+    if role not in ["Finance","Store"]:
         raise HTTPException(
             status_code=403,
             detail="Access denied: Finance role required"
@@ -176,7 +177,11 @@ async def create_incoming_payment(
     db_pool = Depends(get_db_pool),
     current_user: dict = Depends(get_current_user)   
 ):
-    check_finance_access(request)
+    await validate_module(
+        current_user,
+        db_pool,
+        "MOD001"
+    )
 
     return await SapPaymentService.create_incoming_payment(
         request,
@@ -192,6 +197,12 @@ async def create_outgoing_payment(
     db_pool=Depends(get_db_pool),
     current_user=Depends(get_current_user)
 ):
+
+    await validate_module(
+        current_user,
+        db_pool,
+        "MOD002"
+    )
     return await SapPaymentService.create_outgoing_payment(
         request,
         payload,
@@ -430,7 +441,11 @@ async def create_incoming_payment_sap(
     db_pool=Depends(get_db_pool),
     current_user: dict = Depends(get_current_user)
 ):
-    check_finance_access(request)
+    await validate_module(
+        current_user,
+        db_pool,
+        "MOD001"
+    )
  
     return await SapPaymentService.create_incoming_payment_sap(
         request,

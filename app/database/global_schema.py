@@ -38,6 +38,7 @@ async def create_global_sequences(conn):
         CREATE SEQUENCE IF NOT EXISTS ik_opspulse_b1.ik_error_seq START 1;
         CREATE SEQUENCE IF NOT EXISTS ik_opspulse_b1.ik_inc_payment_seq START 1;
         CREATE SEQUENCE IF NOT EXISTS ik_opspulse_b1.ik_inc_payment_line_seq START 1;
+        CREATE SEQUENCE IF NOT EXISTS ik_opspulse_b1.global_module_seq START 1;
 
 
     """)
@@ -218,6 +219,46 @@ async def create_onboarding_company_table(conn):
     """)
 
 # ==========================================================
+# GLOBAL MODULES TABLE
+# ==========================================================
+
+async def create_global_modules_table(conn):
+
+    await conn.execute("""
+
+        CREATE TABLE IF NOT EXISTS ik_opspulse_b1.ik_global_modules (
+
+            global_module_id VARCHAR(50) PRIMARY KEY,
+
+            global_module_name VARCHAR(255) NOT NULL UNIQUE,
+
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+
+        );
+
+    """)
+# ==========================================================
+# INSERT DEFAULT MODULES
+# ==========================================================
+
+async def insert_default_modules(conn):
+
+    await conn.execute("""
+
+        INSERT INTO ik_opspulse_b1.ik_global_modules
+        (global_module_id, global_module_name)
+
+        VALUES
+        ('MOD001', 'Incoming Payment'),
+        ('MOD002', 'Outgoing Payment'),
+        ('MOD003', 'Inventory Transfer Request'),
+        ('MOD004', 'Inventory Transfer')
+
+        ON CONFLICT (global_module_name)
+        DO NOTHING;
+
+    """)
+# ==========================================================
 # INITIALIZE GLOBAL DATABASE
 # ==========================================================
 
@@ -230,5 +271,6 @@ async def init_global_database(conn):
     await create_config_table(conn)
     await create_jwt_table(conn)
     await create_onboarding_company_table(conn)
-
+    await create_global_modules_table(conn)
+    await insert_default_modules(conn)
     logger.info("✅ Global schema initialized")

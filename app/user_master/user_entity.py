@@ -12,6 +12,7 @@ class CreateTenantUserRequest(BaseModel):
     mobile_number: str
     branch: str | None = None
     branch_id: str | None = None
+    module_ids: list[str]
 # ==================================================
 # LOGIN
 # ==================================================
@@ -65,3 +66,5 @@ class UpdateTenantUserRequest(BaseModel):
     is_active: bool | None = None
     email: str | None = None
     branch: str | None = None
+    module_ids: list[str] | None = None
+    module_names: list[str] | None = None

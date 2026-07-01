@@ -30,6 +30,7 @@ class TenantUserRepository:
                 last_name,
                 email,
                 role,
+                module_ids,
                 mobile_number,
                 branch,
                 branch_id,
@@ -84,12 +85,23 @@ class TenantUserRepository:
     @staticmethod
     async def update_tenant_user(conn, tenant_schema, user_id, data_dict):
 
+        import json
+
         update_fields = []
         values = []
         index = 1
 
         for key, value in data_dict.items():
-            update_fields.append(f"{key}=${index}")
+
+            if key == "module_ids":
+                # Convert list -> JSON string
+                value = json.dumps(value)
+
+                # Tell PostgreSQL this parameter is jsonb
+                update_fields.append(f"{key} = ${index}::jsonb")
+            else:
+                update_fields.append(f"{key} = ${index}")
+
             values.append(value)
             index += 1
 
@@ -102,8 +114,10 @@ class TenantUserRepository:
             WHERE user_id = ${index}
         """
 
-        await conn.execute(query, *values)
+        print(query)
+        print(values)
 
+        await conn.execute(query, *values)
     # =========================
     # UPDATE GLOBAL USER
     # =========================
@@ -181,6 +195,20 @@ class TenantUserRepository:
             is_active,
             user_id
         )
+
+    @staticmethod
+    async def get_modules(conn):
+
+        return await conn.fetch(
+            """
+            SELECT
+                global_module_id,
+                global_module_name
+            FROM ik_opspulse_b1.ik_global_modules
+            ORDER BY global_module_name
+            """
+        )
+    
 # ======================================================
 # GLOBAL USER REPOSITORY
 # ======================================================
@@ -231,7 +259,11 @@ class UserRepository:
 
         return await conn.fetchrow(
             f"""
-            SELECT user_id
+            SELECT
+                user_id,
+                role,
+                is_active,
+                module_ids
             FROM "{schema_id}".ik_users
             WHERE user_id=$1 AND is_active=TRUE
             """,
