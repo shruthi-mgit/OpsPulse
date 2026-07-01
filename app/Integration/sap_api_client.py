@@ -1059,3 +1059,43 @@ class SAPApiClient:
             query,
             config
         )
+    # =====================================
+    # STOCK TRANSFER DELIVERY CHALLAN
+    # =====================================
+    @staticmethod
+    async def get_stock_transfer_delivery_challan(
+        config,
+        doc_entry: int
+    ):
+
+        query = (
+            f"sml.svc/IK_ITDLVRYCHALLANParameters"
+            f"(P_DOCENTRY={doc_entry})"
+            f"/IK_ITDLVRYCHALLAN"
+        )
+
+        return await SAPApiClient.get_all_data(
+            query,
+            config
+        )
+
+
+    # =====================================
+    # INVENTORY TRANSFER REQUEST DELIVERY CHALLAN
+    # =====================================
+    @staticmethod
+    async def get_itr_delivery_challan(
+        config,
+        doc_entry: int
+    ):
+
+        query = (
+            f"sml.svc/IK_ITRDLVRYCHALLANParameters"
+            f"(P_DOCENTRY={doc_entry})"
+            f"/IK_ITRDLVRYCHALLAN"
+        )
+
+        return await SAPApiClient.get_all_data(
+            query,
+            config
+        )

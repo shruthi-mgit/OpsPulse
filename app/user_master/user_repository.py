@@ -1,5 +1,5 @@
 import asyncpg
-
+import json
 
 # ======================================================
 # TENANT USER REPOSITORY
@@ -22,7 +22,7 @@ class TenantUserRepository:
     @staticmethod
     async def get_users_by_schema(conn, schema_id):
 
-        return await conn.fetch(
+        rows = await conn.fetch(
             f"""
             SELECT
                 user_id,
@@ -41,6 +41,24 @@ class TenantUserRepository:
             """
         )
 
+        users = []
+
+        for row in rows:
+
+            user = dict(row)
+
+            if isinstance(user.get("module_ids"), str):
+                user["module_ids"] = json.loads(user["module_ids"])
+
+            if isinstance(user.get("branch"), str):
+                user["branch"] = json.loads(user["branch"])
+
+            if isinstance(user.get("branch_id"), str):
+                user["branch_id"] = json.loads(user["branch_id"])
+
+            users.append(user)
+
+        return users
     @staticmethod
     async def check_email_exists(conn, email):
 
@@ -85,7 +103,6 @@ class TenantUserRepository:
     @staticmethod
     async def update_tenant_user(conn, tenant_schema, user_id, data_dict):
 
-        import json
 
         update_fields = []
         values = []
@@ -93,13 +110,13 @@ class TenantUserRepository:
 
         for key, value in data_dict.items():
 
-            if key == "module_ids":
-                # Convert list -> JSON string
-                value = json.dumps(value)
+            if key in ["module_ids", "branch", "branch_id"]:
 
-                # Tell PostgreSQL this parameter is jsonb
+                value = json.dumps(value)
                 update_fields.append(f"{key} = ${index}::jsonb")
+
             else:
+
                 update_fields.append(f"{key} = ${index}")
 
             values.append(value)
@@ -257,18 +274,38 @@ class UserRepository:
     @staticmethod
     async def get_tenant_user(conn, schema_id, user_id):
 
-        return await conn.fetchrow(
+        row = await conn.fetchrow(
             f"""
             SELECT
                 user_id,
                 role,
                 is_active,
-                module_ids
+                module_ids,
+                branch,
+                branch_id
             FROM "{schema_id}".ik_users
-            WHERE user_id=$1 AND is_active=TRUE
+            WHERE user_id = $1
+            AND is_active = TRUE
             """,
             user_id,
         )
+
+        if not row:
+            return None
+
+        user = dict(row)
+
+        # Convert JSONB values if returned as string
+        if isinstance(user.get("module_ids"), str):
+            user["module_ids"] = json.loads(user["module_ids"])
+
+        if isinstance(user.get("branch"), str):
+            user["branch"] = json.loads(user["branch"])
+
+        if isinstance(user.get("branch_id"), str):
+            user["branch_id"] = json.loads(user["branch_id"])
+
+        return user
 
     # -----------------------------
     # GET TENANT PASSWORD

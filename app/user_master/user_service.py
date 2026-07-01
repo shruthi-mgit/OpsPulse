@@ -466,14 +466,34 @@ class UserService:
 
                     # Branch validation
                     if "branch_id" in data_dict:
-                        branch = await TenantUserRepository.validate_branch(
-                            conn,
-                            tenant_schema,
-                            data_dict["branch_id"]
-                        )
 
-                        if not branch:
-                            raise HTTPException(400, "Invalid branch_id")
+                        if not data_dict["branch_id"]:
+                            raise HTTPException(400, "At least one branch is required")
+
+                        if "branch" not in data_dict:
+                            raise HTTPException(400, "Branch names are required")
+
+                        if len(data_dict["branch"]) != len(data_dict["branch_id"]):
+                            raise HTTPException(
+                                400,
+                                "branch and branch_id count mismatch"
+                            )
+
+                        for branch_id in data_dict["branch_id"]:
+
+                            branch = await TenantUserRepository.validate_branch(
+                                conn,
+                                tenant_schema,
+                                branch_id
+                            )
+
+                            if not branch:
+                                raise HTTPException(
+                                    400,
+                                    f"Invalid branch_id: {branch_id}"
+                                )
+                
+
 
                     # Update tenant user
                     await TenantUserRepository.update_tenant_user(
@@ -573,20 +593,28 @@ class TenantUserService:
                 # branch validation
                 # -----------------------------
 
-                branch_id = str(data.branch_id).strip()
+                if not data.branch_id:
+                    raise HTTPException(400, "At least one branch is required")
 
-                branch = await conn.fetchrow(
-                    f'''
-                    SELECT branch_id
-                    FROM "{tenant_schema}".ik_branch
-                    WHERE branch_id = $1
-                    ''',
-                    branch_id
-                )
+                if len(data.branch) != len(data.branch_id):
+                    raise HTTPException(400, "branch and branch_id count mismatch")
 
-                if not branch:
-                    raise HTTPException(400, "Invalid branch_id")
-                    
+                for branch_id in data.branch_id:
+
+                    branch = await conn.fetchrow(
+                        f"""
+                        SELECT branch_id
+                        FROM "{tenant_schema}".ik_branch
+                        WHERE branch_id = $1
+                        """,
+                        str(branch_id)
+                    )
+
+                    if not branch:
+                        raise HTTPException(
+                            400,
+                            f"Invalid branch_id: {branch_id}"
+                        )    
                 # create users_seq if not exists
                 await conn.execute("""
                 DO $$
@@ -671,8 +699,8 @@ class TenantUserService:
                     hashed_password,
                     data.mobile_number,
                     tenant_schema,
-                    data.branch,
-                    data.branch_id,
+                    json.dumps(data.branch),
+                    json.dumps(data.branch_id),
                     created_by,
                     updated_by,
                 )
@@ -740,8 +768,8 @@ class TenantUserService:
                     data.email,
                     data.first_name,
                     tenant_schema,
-                    raw_password,   # ✅ FIX: correct password
-                    f"{os.getenv('FRONTEND_URL')}/login",  # ✅ login url
+                    raw_password,   
+                    f"{os.getenv('FRONTEND_URL')}/login",
                     config["smtp_server"],
                     config["smtp_port"],
                     config["email_id"],

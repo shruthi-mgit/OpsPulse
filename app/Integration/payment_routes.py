@@ -5,7 +5,7 @@ from app.database import get_db_pool
 from app.auth.jwt_filter import get_current_user
 from fastapi import Query
 from app.auth.module_permission import validate_module
-
+from app.auth.branch_permission import validate_branch
 
 router = APIRouter(prefix="/payment", tags=["Payments"])
 
@@ -183,6 +183,12 @@ async def create_incoming_payment(
         "MOD001"
     )
 
+    await validate_branch(
+        current_user,
+        db_pool,
+        payload["branch_id"]
+    )
+
     return await SapPaymentService.create_incoming_payment(
         request,
         payload,
@@ -202,6 +208,12 @@ async def create_outgoing_payment(
         current_user,
         db_pool,
         "MOD002"
+    )
+
+    await validate_branch(
+        current_user,
+        db_pool,
+        payload["branch_id"]
     )
     return await SapPaymentService.create_outgoing_payment(
         request,
@@ -608,4 +620,20 @@ async def get_house_bank_accounts(
         return await SapPaymentService.get_house_bank_accounts(
             conn=conn,
             tenant_schema=tenant_schema
+        )
+
+@router.get("/user-branches")
+async def get_current_user_branches(
+    pool=Depends(get_db_pool),
+    current_user: dict = Depends(get_current_user)
+):
+
+    async with pool.acquire() as conn:
+
+        tenant_schema = current_user.get("company_schema")
+
+        return await SapPaymentService.get_current_user_branches(
+            conn=conn,
+            tenant_schema=tenant_schema,
+            current_user=current_user
         )

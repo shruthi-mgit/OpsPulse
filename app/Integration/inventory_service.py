@@ -257,6 +257,25 @@ class InventoryService:
                     if itr_id
                     else None
                 )
+
+                # =====================================
+                # GET BRANCH FROM FROM WAREHOUSE
+                # =====================================
+
+                branch = await InventoryService.get_branch_by_warehouse(
+                    conn=conn,
+                    tenant_schema=tenant_schema,
+                    warehouse_code=payload.get("FromWarehouse")
+                )
+
+                if not branch:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Invalid From Warehouse"
+                    )
+
+                branch_name = branch["branch_name"]
+                branch_id = str(branch["branch_id"])
                 # =====================================
                 # INSERT HEADER
                 # =====================================
@@ -271,6 +290,8 @@ class InventoryService:
                         it_date,
                         branch,
                         branch_id,
+                        customer_code,
+                        customer_name,
                         from_wh_code,
                         to_wh_code,
                         remarks,
@@ -290,13 +311,13 @@ class InventoryService:
                     VALUES
                     (
                         $1,$2,$3,$4,
-                        $5,$6,$7,$8,
+                        $5,$6,
+                        $7,$8,
                         $9,$10,
-                        $11,$12,$13,$14,
-
-                        $15,$16,
-
-                        $17,$17,$18,
+                        $11,$12,
+                        $13,$14,$15,$16,
+                        $17,$18,
+                        $19,$19,$20,
                         'Pending',
                         'Open'
                     )
@@ -310,10 +331,11 @@ class InventoryService:
                     due_date,
                     tax_date,
 
-                    payload.get("BPLName"),
-                    str(payload.get("BPLID"))
-                    if payload.get("BPLID")
-                    else None,
+                    branch_name,
+                    branch_id,
+
+                    payload.get("CardCode"),
+                    payload.get("CardName"),
 
                     payload.get("FromWarehouse"),
                     payload.get("ToWarehouse"),
@@ -691,23 +713,27 @@ class InventoryService:
                         SET
                             sap_docentry = $1,
                             sap_docnum = $2,
-                            journal_remarks = $3,
+                            series_id = $3,
+                            journal_remarks = $4,
                             sap_status = 'Posted',
                             status = 'Close',
                             updated_at = NOW(),
-                            updated_by = $4
-                        WHERE it_id = $5
-                    """,
-                        str(sap_response.get("DocEntry")),
-                        str(sap_response.get("DocNum")),
-                        sap_response.get("JournalMemo"),
-                        user_id,
-                        transfer_id
-                    )
+                            updated_by = $5
+                        WHERE it_id = $6
+                        """,
+                            str(sap_response.get("DocEntry")),
+                            str(sap_response.get("DocNum")),
+                            sap_response.get("Series"),
+                            sap_response.get("JournalMemo"),
+                            user_id,
+                            transfer_id
+                        )
 
                     return {
                         "status": "success",
                         "transfer_id": transfer_id,
+                        "sap_docentry": sap_response.get("DocEntry"),
+                        "sap_docnum": sap_response.get("DocNum"),
                         "sap_response": sap_response
                     }
 
@@ -936,6 +962,8 @@ class InventoryService:
                         doc_date,
                         branch,
                         branch_id,
+                        customer_code,
+                        customer_name,
                         from_wh_code,
                         to_wh_code,
                         remarks,
@@ -954,11 +982,10 @@ class InventoryService:
                         $1,$2,$3,$4,
                         $5,$6,
                         $7,$8,
-                        $9,
-
-                        $10,$11,$12,$13,
-
-                        $14,$14,$15,
+                        $9,$10,
+                        $11,
+                        $12,$13,$14,$15,
+                        $16,$16,$17,
                         'Pending',
                         'Open'
                     )
@@ -972,6 +999,8 @@ class InventoryService:
                     str(data.get("BPLID"))
                     if data.get("BPLID") is not None
                     else None,
+                    data.get("CardCode"),
+                    data.get("CardName"),
                     data.get("FromWarehouse"),
                     data.get("ToWarehouse"),
                     data.get("Comments"),
@@ -1420,6 +1449,9 @@ class InventoryService:
                 branch,
                 branch_id,
 
+                customer_code,
+                customer_name,
+
                 from_wh_code,
                 to_wh_code,
 
@@ -1775,6 +1807,9 @@ class InventoryService:
                     branch,
                     branch_id,
 
+                    customer_code,
+                    customer_name,
+
                     from_wh_code,
                     to_wh_code,
 
@@ -1986,4 +2021,45 @@ class InventoryService:
             config,
             item_code,
             whs_code
+        )
+
+    # =====================================
+    # STOCK TRANSFER DELIVERY CHALLAN
+    # =====================================
+    @staticmethod
+    async def get_stock_transfer_delivery_challan(
+        conn,
+        tenant_schema: str,
+        doc_entry: int
+    ):
+
+        config = await get_sap_config_by_schema(
+            conn,
+            tenant_schema
+        )
+
+        return await SAPApiClient.get_stock_transfer_delivery_challan(
+            config=config,
+            doc_entry=doc_entry
+        )
+
+
+    # =====================================
+    # INVENTORY TRANSFER REQUEST DELIVERY CHALLAN
+    # =====================================
+    @staticmethod
+    async def get_itr_delivery_challan(
+        conn,
+        tenant_schema: str,
+        doc_entry: int
+    ):
+
+        config = await get_sap_config_by_schema(
+            conn,
+            tenant_schema
+        )
+
+        return await SAPApiClient.get_itr_delivery_challan(
+            config=config,
+            doc_entry=doc_entry
         )

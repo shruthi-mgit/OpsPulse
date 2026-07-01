@@ -2823,6 +2823,12 @@ class SapPaymentService:
                         or payload.get("remarks")
                         or ""
                     )
+
+                    journal_remarks = (
+                        payload.get("JournalRemarks")
+                        or payload.get("journal_remarks")
+                        or ""
+                    )
                     transfer_date = payment_date
 
                     transfer_date = (
@@ -2858,6 +2864,7 @@ class SapPaymentService:
                             payment_type,
                             mode_of_payment,
                             remarks,
+                            journal_remarks,
                             is_pay_onaccount,
                             pay_onaccount_amount,
                             control_account_id,
@@ -2876,9 +2883,10 @@ class SapPaymentService:
                             $8,
                             $9,
                             $10,
+                            $11,
                             'Draft',
                             'Pending',
-                            $11,$11,$12,$13,$14,$15
+                            $12,$12,$13,$14,$15,$16
                         )
                     ''',
 
@@ -2889,6 +2897,7 @@ class SapPaymentService:
                         payment_type,
                         payload.get("U_MDP") or None,
                         remarks,
+                        journal_remarks,
 
                         is_pay_onaccount,
                         pay_onaccount_amount,
@@ -3143,61 +3152,38 @@ class SapPaymentService:
                         bank_name      = str(chk.get("BankCode") or chk.get("BankName") or "")
     
                     await conn.execute(f'''
-
                         INSERT INTO "{tenant_schema}".ik_inc_payment_paymeans_line
 
                         (
-
                             payment_line_id, payment_id,
-
                             cheque_account, cheque_no, cheque_duedate, bank_name, cheque_amount,
-
                             cash_account, cash_amount,
-
                             bank_account, transfer_date, bank_amount,
-
                             schema_id
-
                         )
-
                         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 
                     ''',
 
                         pay_line_id,
-
                         payment_id,
-
                         check_account,
-
                         cheque_no,
-
                         cheque_duedate,
-
                         bank_name,
-
                         cheque_amount,
-
                         cash_account,
-
                         cash_amount,
-
                         bank_account,
-
                         transfer_date,
-
                         bank_amount,
-
                         tenant_schema
-
                     )
     
                     return {
 
                         "status": "success",
-
                         "message": "Incoming payment saved successfully",
-
                         "payment_id": payment_id
 
                     }
@@ -3209,7 +3195,6 @@ class SapPaymentService:
         except Exception as e:
 
             error_msg = extract_sap_error(str(e))
-
             logger.exception("Error saving incoming payment to DB")
 
             raise HTTPException(
@@ -3219,7 +3204,6 @@ class SapPaymentService:
                 detail={
 
                     "status": "error",
-
                     "message": error_msg
 
                 }
@@ -3788,3 +3772,79 @@ class SapPaymentService:
         print("=" * 100)
 
         return payload
+
+    @staticmethod
+    async def get_current_user_branches(
+        conn,
+        tenant_schema: str,
+        current_user: dict
+    ):
+        try:
+
+            user_id = current_user.get("user_id")
+
+            if not user_id:
+                raise HTTPException(
+                    status_code=401,
+                    detail="Invalid user session"
+                )
+
+            row = await conn.fetchrow(
+                f"""
+                SELECT
+                    branch,
+                    branch_id
+                FROM "{tenant_schema}".ik_users
+                WHERE user_id = $1
+                AND is_active = TRUE
+                """,
+                user_id
+            )
+
+            if not row:
+                raise HTTPException(
+                    status_code=404,
+                    detail="User not found"
+                )
+
+            branches = row["branch"] or []
+            branch_ids = row["branch_id"] or []
+            if isinstance(branches, str):
+                branches = json.loads(branches)
+
+            if isinstance(branch_ids, str):
+                branch_ids = json.loads(branch_ids)
+
+            data = [
+                {
+                    "branch_id": branch_id,
+                    "branch_name": branch_name
+                }
+                for branch_id, branch_name in zip(branch_ids, branches)
+            ]
+            data = [
+                {
+                    "branch_id": branch_id,
+                    "branch_name": branch_name
+                }
+                for branch_id, branch_name in zip(branch_ids, branches)
+            ]
+
+            return {
+                "status": "success",
+                "count": len(data),
+                "data": data
+            }
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            logger.exception("Error fetching current user branches")
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "status": "error",
+                    "message": str(e)
+                }
+            )

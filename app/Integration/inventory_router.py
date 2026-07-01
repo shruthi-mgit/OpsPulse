@@ -637,3 +637,59 @@ async def get_bin_details_non_managed(
             "status": "success",
             "data": data
         }
+
+@router.get("/stock-transfer-delivery-challan/{doc_entry}")
+async def get_stock_transfer_delivery_challan(
+
+    doc_entry: int,
+
+    request: Request,
+
+    pool=Depends(get_db_pool),
+
+    current_user=Depends(get_current_user)
+
+):
+
+    async with pool.acquire() as conn:
+
+        tenant_schema = request.state.schema
+
+        data = await InventoryService.get_stock_transfer_delivery_challan(
+            conn=conn,
+            tenant_schema=tenant_schema,
+            doc_entry=doc_entry
+        )
+
+        return {
+            "status": "success",
+            "data": data
+        }
+
+@router.get("/itr-delivery-challan/{doc_entry}")
+async def get_itr_delivery_challan(
+
+    doc_entry: int,
+
+    request: Request,
+
+    pool=Depends(get_db_pool),
+
+    current_user=Depends(get_current_user)
+
+):
+
+    async with pool.acquire() as conn:
+
+        tenant_schema = request.state.schema
+
+        data = await InventoryService.get_itr_delivery_challan(
+            conn=conn,
+            tenant_schema=tenant_schema,
+            doc_entry=doc_entry
+        )
+
+        return {
+            "status": "success",
+            "data": data
+        }

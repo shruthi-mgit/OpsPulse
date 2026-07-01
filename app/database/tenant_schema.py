@@ -122,8 +122,8 @@ async def create_tenant_schema(conn, tenant_schema: str):
             mobile_number VARCHAR(20),
             schema_id VARCHAR(255),
 
-            branch VARCHAR(255),
-            branch_id VARCHAR(255),
+            branch JSONB,
+            branch_id JSONB,
 
             is_password_changed BOOLEAN DEFAULT FALSE,
 
@@ -169,12 +169,12 @@ async def create_tenant_schema(conn, tenant_schema: str):
     # ADD USER BRANCH FK AFTER BOTH TABLES EXIST
     # ------------------------------------------------------
 
-    await conn.execute(f'''
-        ALTER TABLE "{tenant_schema}".ik_users
-        ADD CONSTRAINT fk_user_branch
-        FOREIGN KEY (branch_id)
-        REFERENCES "{tenant_schema}".ik_branch(branch_id)
-    ''')
+    # await conn.execute(f'''
+    #     ALTER TABLE "{tenant_schema}".ik_users
+    #     ADD CONSTRAINT fk_user_branch
+    #     FOREIGN KEY (branch_id)
+    #     REFERENCES "{tenant_schema}".ik_branch(branch_id)
+    # ''')
 
     
 
@@ -1050,6 +1050,8 @@ async def create_tenant_schema(conn, tenant_schema: str):
             doc_date DATE NOT NULL DEFAULT CURRENT_DATE,
             branch VARCHAR(255),
             branch_id VARCHAR(25),
+            customer_code VARCHAR(50),
+            customer_name VARCHAR(255),
             from_wh_code VARCHAR(50) NOT NULL,
             to_wh_code VARCHAR(50) NOT NULL,
             remarks VARCHAR(254),
@@ -1127,7 +1129,7 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
             to_wh_code VARCHAR(50) NOT NULL,
 
-            qty DECIMAL(19,6) NOT NULL DEFAULT 0,
+            qty DECIMAL(19,6) NOT NULL,
 
             created_at TIMESTAMP NOT NULL DEFAULT NOW(),
 
@@ -1138,28 +1140,6 @@ async def create_tenant_schema(conn, tenant_schema: str):
             updated_by VARCHAR(25) NOT NULL,
 
             schema_id VARCHAR(25) NOT NULL,
-
-            sap_status VARCHAR(15) NOT NULL DEFAULT 'Pending',
-
-            status VARCHAR(25) NOT NULL DEFAULT 'Open',
-
-            CONSTRAINT chk_itr_item_sap_status
-                CHECK (
-                    sap_status IN (
-                        'Pending',
-                        'Posted',
-                        'Failed',
-                        'Reversed'
-                    )
-                ),
-
-            CONSTRAINT chk_itr_item_status
-                CHECK (
-                    status IN (
-                        'Open',
-                        'Close'
-                    )
-                ),
 
             CONSTRAINT fk_itr_item_header
                 FOREIGN KEY (itr_id)
@@ -1192,7 +1172,6 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
         );
     ''')
-
     # ======================================================
     # INVENTORY TRANSFER HEADER
     # ======================================================
@@ -1213,6 +1192,10 @@ async def create_tenant_schema(conn, tenant_schema: str):
             branch VARCHAR(255),
 
             branch_id VARCHAR(25),
+
+            customer_code VARCHAR(50),
+
+            customer_name VARCHAR(255),
 
             from_wh_code VARCHAR(50) NOT NULL,
 
@@ -1319,11 +1302,7 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
             to_wh_code VARCHAR(50) NOT NULL,
 
-            qty DECIMAL(19,6) NOT NULL DEFAULT 0,
-
-            manage_serial VARCHAR(10) DEFAULT 'N',
-
-            manage_batch VARCHAR(10) DEFAULT 'N',
+            qty DECIMAL(19,6) NOT NULL,
 
             created_at TIMESTAMP NOT NULL DEFAULT NOW(),
 
@@ -1334,28 +1313,6 @@ async def create_tenant_schema(conn, tenant_schema: str):
             updated_by VARCHAR(25) NOT NULL,
 
             schema_id VARCHAR(25) NOT NULL,
-
-            sap_status VARCHAR(15) NOT NULL DEFAULT 'Pending',
-
-            status VARCHAR(25) NOT NULL DEFAULT 'Open',
-
-            CONSTRAINT chk_it_item_sap_status
-                CHECK (
-                    sap_status IN (
-                        'Pending',
-                        'Posted',
-                        'Failed',
-                        'Reversed'
-                    )
-                ),
-
-            CONSTRAINT chk_it_item_status
-                CHECK (
-                    status IN (
-                        'Open',
-                        'Close'
-                    )
-                ),
 
             CONSTRAINT fk_it_item_header
                 FOREIGN KEY (it_id)
@@ -1388,7 +1345,6 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
         );
     ''')
-
     # ======================================================
     # INVENTORY TRANSFER SERIAL LINE
     # ======================================================
