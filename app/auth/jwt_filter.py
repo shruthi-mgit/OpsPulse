@@ -55,6 +55,7 @@ class JWTFilter:
 
             username = claims.get("sub")
             user_id = claims.get("userId")
+            user_name = claims.get("user_name")
             company_schema = claims.get("company_schema")
 
             if not username or not user_id or not company_schema:
@@ -74,6 +75,7 @@ class JWTFilter:
             return {
                 "username": username,
                 "user_id": user_id,
+                "user_name": user_name,
                 "company_schema": company_schema,
                 "role": role,
                 "roles": roles,

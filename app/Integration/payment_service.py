@@ -54,10 +54,10 @@ async def generate_id(conn, tenant_schema, seq_name, prefix):
     seq = await conn.fetchval(
         f'SELECT nextval(\'"{tenant_schema}".{seq_name}\')'
     )
-    print("=" * 80)
-    print(f"GENERATE_ID CALLED -> {prefix}{seq}")
-    traceback.print_stack(limit=8)
-    print("=" * 80)
+    # print("=" * 80)
+    # print(f"GENERATE_ID CALLED -> {prefix}{seq}")
+    # traceback.print_stack(limit=8)
+    # print("=" * 80)
     return f"{prefix}{seq}"
 
 async def generate_error_id(conn, tenant_schema):
@@ -623,6 +623,9 @@ class SapPaymentService:
 
         tenant_schema = getattr(request.state, "schema")
         user_id = str(current_user.get("user_id"))
+        user_name = current_user.get("user_name")
+
+        ikwp = f"{user_id}-{user_name}"
 
         async with db_pool.acquire() as conn:
             async with conn.transaction():
@@ -880,6 +883,8 @@ class SapPaymentService:
                         # "JournalRemarks": journal_remarks
                     }
 
+                    sap_payload["U_IKWPP"] = ikwp
+
                     if journal_remarks:
                         sap_payload["JournalRemarks"] = journal_remarks
 
@@ -912,6 +917,8 @@ class SapPaymentService:
                             for acc in accounts
                         ]
                     }
+                    
+                    sap_payload["U_IKWPP"] = ikwp
                 # -------------------------
                 # INSERT PAYMENT MEANS (INCOMING)
                 # -------------------------
@@ -1034,7 +1041,8 @@ class SapPaymentService:
                             "BankCode": check.get("BankCode"),
                             "CheckSum": float(check.get("CheckSum", 0)),
                             "CountryCode": check.get("CountryCode", "IN"),
-                            "CheckAccount": str(check_account)
+                            "CheckAccount": str(check_account),
+                            "AccounttNum": check.get("AccounttNum")
                         })
 
                     sap_payload["CheckAccount"] = str(check_account)  # header-level (last/common account)
@@ -1156,6 +1164,9 @@ class SapPaymentService:
 
         tenant_schema = getattr(request.state, "schema")
         user_id = str(current_user.get("user_id"))
+        user_name = current_user.get("user_name")
+        
+        ikwp = f"{user_id}-{user_name}"
 
         async with db_pool.acquire() as conn:
             async with conn.transaction():
@@ -1409,6 +1420,9 @@ class SapPaymentService:
                     "BPLName": branch_name,
                     "Remarks": final_remarks 
                 }
+
+                sap_payload["U_IKWPP"] = ikwp
+
                 if journal_remarks:
                     sap_payload["JournalRemarks"] = journal_remarks
 
@@ -1553,7 +1567,8 @@ class SapPaymentService:
                             "BankCode": check.get("BankCode"),
                             "CheckSum": float(check.get("CheckSum", 0)),
                             "CountryCode": check.get("CountryCode", "IN"),
-                            "CheckAccount": str(check_account)
+                            "CheckAccount": str(check_account),
+                            "AccounttNum": check.get("AccounttNum")
                         })
 
                     sap_payload["CheckAccount"] = str(check_account)
@@ -3582,6 +3597,25 @@ class SapPaymentService:
                 f"Incoming payment not found: {payment_id}"
             )
 
+        # ==========================================
+        # GET USER DETAILS
+        # ==========================================
+        user = await conn.fetchrow(
+            f"""
+            SELECT
+                user_id,
+                first_name
+            FROM "{tenant_schema}".ik_users
+            WHERE user_id = $1
+            """,
+            header["created_by"]
+        )
+
+        ikwp = ""
+
+        if user:
+            ikwp = f"{user['user_id']}-{user['first_name']}"
+
         invoice_rows = await conn.fetch(
             f"""
             SELECT *
@@ -3650,7 +3684,8 @@ class SapPaymentService:
                 "U_MDP": (
                     header["mode_of_payment"]
                     or "BankTransfer"
-                )
+                ),
+                "U_IKWPP": ikwp
             }
 
             payload["PaymentAccounts"] = [
@@ -3686,7 +3721,8 @@ class SapPaymentService:
                 "U_MDP": (
                     header["mode_of_payment"]
                     or "UPI"
-                )
+                ),
+                "U_IKWPP": ikwp
             }
 
             # ======================================

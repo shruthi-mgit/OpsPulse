@@ -26,6 +26,7 @@ class JWTUtility:
     def generate_token(
         username: str,
         user_id: str,
+        user_name: str,
         company_schema: str,
         roles: List[str],
         company_db: Optional[str] = None
@@ -40,6 +41,7 @@ class JWTUtility:
         payload = {
             "sub": username,
             "userId": user_id,
+            "user_name": user_name,
             "company_schema": company_schema,
             "roles": roles,
             "company_db": company_db,

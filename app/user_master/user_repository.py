@@ -242,6 +242,7 @@ class UserRepository:
             """
             SELECT global_user_id,
                    user_id,
+                   first_name,
                    password,
                    role,
                    schema_id,

@@ -1,17 +1,35 @@
 # Python cache
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
+*.py[cod]
+*$py.class
 
-# Environment
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Environment files
 .env
+.env.*
 
-# Build / distribution
-dist/
+# Build / Distribution
 build/
-*.exe
+dist/
+
+# PyInstaller
+*.spec.bak
+
+# Release artifacts
 *.zip
+*.exe
+
+# Logs
+*.log
+pyarmor.bug.log
+
+# IDE
+.vscode/
+.idea/
 
 # Project specific
 app/dist_encrypted/

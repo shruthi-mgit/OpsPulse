@@ -2063,3 +2063,175 @@ class InventoryService:
             config=config,
             doc_entry=doc_entry
         )
+
+    @staticmethod
+    async def get_itr_allocated_serial(
+        conn,
+        tenant_schema,
+        item_code,
+        whs_code,
+        serial_no
+    ):
+
+        config = await get_sap_config_by_schema(
+            conn,
+            tenant_schema
+        )
+
+        results = []
+
+        for serial in serial_no:
+
+            data = await SAPApiClient.get_itr_allocated_serial(
+                config=config,
+                item_code=item_code,
+                whs_code=whs_code,
+                itr_serial_no=serial
+            )
+
+            if isinstance(data, list):
+                results.extend(data)
+
+            elif isinstance(data, dict):
+                results.extend(data.get("value", []))
+
+        return results
+
+    @staticmethod
+    async def get_itr_history(
+        conn,
+        tenant_schema: str,
+        search: str = "",
+        status: str = "",
+        page: int = 1,
+        per_page: int = 20
+    ):
+
+        conditions = [
+            "sap_docentry IS NOT NULL"
+        ]
+
+        values = []
+
+        # -------------------------
+        # STATUS FILTER (Optional)
+        # -------------------------
+        if status:
+            conditions.append(
+                f"status = ${len(values)+1}"
+            )
+            values.append(status)
+
+        # -------------------------
+        # SEARCH FILTER
+        # -------------------------
+        if search:
+
+            conditions.append(f"""
+            (
+                itr_id ILIKE ${len(values)+1}
+                OR sap_docentry ILIKE ${len(values)+1}
+                OR sap_docnum ILIKE ${len(values)+1}
+                OR remarks ILIKE ${len(values)+1}
+                OR driver_name ILIKE ${len(values)+1}
+                OR purpose ILIKE ${len(values)+1}
+                OR sap_status ILIKE ${len(values)+1}
+                OR status ILIKE ${len(values)+1}
+
+                OR EXISTS
+                (
+                    SELECT 1
+                    FROM "{tenant_schema}".ik_itr_item_line l
+                    WHERE l.itr_id = "{tenant_schema}".ik_itr_header.itr_id
+                    AND
+                    (
+                        l.item_code ILIKE ${len(values)+1}
+                        OR l.item_name ILIKE ${len(values)+1}
+                    )
+                )
+            )
+            """)
+
+            values.append(f"%{search}%")
+
+        where_clause = " AND ".join(conditions)
+
+        # -------------------------
+        # COUNT
+        # -------------------------
+        total_records = await conn.fetchval(
+            f"""
+            SELECT COUNT(*)
+            FROM "{tenant_schema}".ik_itr_header
+            WHERE {where_clause}
+            """,
+            *values
+        )
+
+        total_pages = (
+            (total_records + per_page - 1)
+            // per_page
+        )
+
+        offset = (
+            (page - 1)
+            * per_page
+        )
+
+        # -------------------------
+        # DATA
+        # -------------------------
+        rows = await conn.fetch(
+            f"""
+            SELECT
+                itr_id,
+                series_id,
+                itr_date,
+                due_date,
+                doc_date,
+                branch,
+                branch_id,
+                customer_code,
+                customer_name,
+                from_wh_code,
+                to_wh_code,
+                remarks,
+                journal_remarks,
+                driver_name,
+                oil,
+                kilometer,
+                purpose,
+                sap_docentry,
+                sap_docnum,
+                sap_status,
+                status,
+                created_at,
+                updated_at,
+                created_by,
+                updated_by
+            FROM "{tenant_schema}".ik_itr_header
+            WHERE {where_clause}
+            ORDER BY created_at DESC
+            LIMIT ${len(values)+1}
+            OFFSET ${len(values)+2}
+            """,
+            *values,
+            per_page,
+            offset
+        )
+
+        return {
+            "status": "success",
+            "message": "ITR history fetched successfully",
+            "meta": {
+                "page": page,
+                "per_page": per_page,
+                "total_records": total_records,
+                "total_pages": total_pages
+            },
+            "count": len(rows),
+            "data": [
+                dict(row)
+                for row in rows
+            ]
+        }

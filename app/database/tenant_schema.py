@@ -230,36 +230,37 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
             city VARCHAR(255),
 
-            zipcode VARCHAR(25),
+            zipcode VARCHAR(50),
 
-            street_name VARCHAR(255),
+            street_name VARCHAR(500),
 
-            telephone_number VARCHAR(25),
+            telephone_number VARCHAR(100),
 
             country VARCHAR(100),
 
-            email VARCHAR(100) NOT NULL,
+            email VARCHAR(255) NOT NULL,
 
-            mobile_number VARCHAR(25),
+            mobile_number VARCHAR(50),
 
             balance NUMERIC(19,6) DEFAULT 0,
-            debitor_account VARCHAR(50),
+
+            debitor_account VARCHAR(100),
 
             is_active BOOLEAN NOT NULL DEFAULT TRUE,
 
-            gst_number VARCHAR(25),
+            gst_number VARCHAR(50),
 
-            pan_number VARCHAR(25),
+            pan_number VARCHAR(50),
 
             created_at TIMESTAMP NOT NULL DEFAULT NOW(),
 
-            created_by VARCHAR(25) NOT NULL,
+            created_by VARCHAR(255) NOT NULL,
 
             updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
 
-            updated_by VARCHAR(25) NOT NULL,
+            updated_by VARCHAR(255) NOT NULL,
 
-            schema_id VARCHAR(25) NOT NULL,
+            schema_id VARCHAR(50) NOT NULL,
 
             CONSTRAINT chk_bp_type
                 CHECK (bp_type IN ('C', 'S')),
@@ -373,7 +374,7 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
             is_active BOOLEAN NOT NULL DEFAULT TRUE,
 
-            branch_id VARCHAR(25) NOT NULL,
+            branch_id VARCHAR(25),
 
             is_bin_activated BOOLEAN NOT NULL DEFAULT FALSE,
 
@@ -385,9 +386,6 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
             schema_id VARCHAR(25) NOT NULL,
 
-            CONSTRAINT fk_warehouse_branch
-                FOREIGN KEY (branch_id)
-                REFERENCES "{tenant_schema}".ik_branch(branch_id),
 
             CONSTRAINT fk_warehouse_created_by
                 FOREIGN KEY (created_by)
@@ -1286,7 +1284,6 @@ async def create_tenant_schema(conn, tenant_schema: str):
     # ======================================================
     # INVENTORY TRANSFER ITEM LINE
     # ======================================================
-
     await conn.execute(f'''
         CREATE TABLE IF NOT EXISTS "{tenant_schema}".ik_it_item_line (
 
@@ -1302,7 +1299,11 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
             to_wh_code VARCHAR(50) NOT NULL,
 
-            qty DECIMAL(19,6) NOT NULL,
+            qty DECIMAL(19,6) NOT NULL DEFAULT 0,
+
+            manage_serial VARCHAR(10) DEFAULT 'N',
+
+            manage_batch VARCHAR(10) DEFAULT 'N',
 
             created_at TIMESTAMP NOT NULL DEFAULT NOW(),
 
@@ -1345,6 +1346,7 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
         );
     ''')
+    
     # ======================================================
     # INVENTORY TRANSFER SERIAL LINE
     # ======================================================
@@ -1383,7 +1385,6 @@ async def create_tenant_schema(conn, tenant_schema: str):
                 FOREIGN KEY (it_id)
                 REFERENCES "{tenant_schema}".ik_it_header(it_id)
                 ON DELETE CASCADE
-
         );
     ''')
 

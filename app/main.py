@@ -83,7 +83,7 @@ app.add_middleware(
 )
 
 # ==========================================================
-# STATIC FILES (FIXED ✅)
+# STATIC FILES (FIXED)
 # ==========================================================
 
 
@@ -175,7 +175,7 @@ if __name__ == "__main__":
     import uvicorn
 
     host = os.getenv("UVICORN_HOST", "0.0.0.0")
-    port = int(os.getenv("UVICORN_PORT", "8089"))
+    port = int(os.getenv("UVICORN_PORT", "8080"))
 
     print(f"Starting server on {host}:{port}")
 

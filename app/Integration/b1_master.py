@@ -239,16 +239,34 @@ class SapMasterService:
 
         warehouse_name = data.get("WarehouseName")
 
-        if not branch_id or branch_id == "None":
-            raise ValueError(
-                f"Invalid branch_id for warehouse {warehouse_code}"
+        # Check if branch exists
+        if branch_id and branch_id != "None":
+
+            exists = await conn.fetchval(
+                f"""
+                SELECT 1
+                FROM "{tenant_schema}".ik_branch
+                WHERE branch_id = $1
+                """,
+                str(branch_id)
             )
+
+            if not exists:
+                print(
+                    f"⚠️ Branch {branch_id} not found for warehouse "
+                    f"{warehouse_code}. Saving NULL."
+                )
+                branch_id = None
+
+        else:
+            branch_id = None
 
         if not warehouse_code:
             raise ValueError("warehouse_code required")
 
         if not warehouse_name:
-            raise ValueError("warehouse_name required")
+            # print(f"⚠️ WarehouseName missing for warehouse {warehouse_code}. Saving empty.")
+            warehouse_name = ""
 
         await conn.execute(
             f"""

@@ -14,7 +14,7 @@ from app.Integration.payment_service import (
     generate_error_id,
     extract_sap_error
 )
-
+from app.auth.jwt_service import JWTService
 
 logger = logging.getLogger(__name__)
 
@@ -611,7 +611,32 @@ async def process_pending_upi_payments_by_tenant(
                     str(e),
                     created_by
                 )
+# ===================================
+# DELETE EXPIRED JWT TOKENS
+# ===================================
+async def cleanup_expired_jwt_tokens(db_pool):
 
+    print("=" * 60)
+    print("JWT CLEANUP STARTED")
+    print("=" * 60)
+
+    try:
+
+        jwt_service = JWTService(db_pool)
+
+        deleted_count = await jwt_service.delete_expired_tokens(
+            schema="ik_opspulse_b1"
+        )
+
+        print(
+            f"JWT CLEANUP COMPLETED. DELETED TOKENS: {deleted_count}"
+        )
+
+    except Exception as e:
+
+        logger.exception(
+            f"JWT cleanup failed: {e}"
+        )
 async def log_payment_error(
     conn,
     tenant_schema,
@@ -715,8 +740,8 @@ def start_scheduler(db_pool):
     scheduler.add_job(
         sync_sap_data,
         "cron",
-        hour=3,
-        minute=0,
+        hour=2,
+        minute=5,
         args=[db_pool],
         id="sap_sync_job",
         replace_existing=True,
@@ -735,6 +760,19 @@ def start_scheduler(db_pool):
         max_instances=1,
         coalesce=True,
         misfire_grace_time=300
+    )
+
+    scheduler.add_job(
+        cleanup_expired_jwt_tokens,
+        trigger="cron",
+        hour=3,
+        minute=1,
+        args=[db_pool],
+        id="jwt_cleanup_job",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=3600
     )
 
     scheduler.start()

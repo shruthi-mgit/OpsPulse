@@ -74,6 +74,7 @@ class UserService:
                 token = JWTUtility.generate_token(
                     username=email,
                     user_id=global_user["user_id"],
+                    user_name=global_user["first_name"],
                     company_schema=system_schema,
                     roles=[role]
                 )
@@ -92,7 +93,9 @@ class UserService:
                     "token_type": "Bearer",
                     "role": role,
                     "schema": system_schema,
-                    "global_user_id": global_user["global_user_id"]
+                    "global_user_id": global_user["global_user_id"],
+                    "user_id": global_user["user_id"],
+                    "user_name": global_user["first_name"]
                 }
 
             # ==========================================================
@@ -144,6 +147,7 @@ class UserService:
             token = JWTUtility.generate_token(
                 username=email,
                 user_id=global_user["user_id"],
+                user_name=global_user["first_name"],
                 company_schema=schema_id,
                 roles=[role]
             )
@@ -167,7 +171,9 @@ class UserService:
                     "role": role,
                     "schema": schema_id,
                     "global_user_id": global_user["global_user_id"],
-                    "module_ids": module_ids
+                    "module_ids": module_ids,
+                    "user_id": global_user["user_id"],
+                    "user_name": global_user["first_name"],
                 }
 
             # ==========================================================
@@ -181,7 +187,9 @@ class UserService:
                 "role": role,
                 "schema": schema_id,
                 "global_user_id": global_user["global_user_id"],
-                "module_ids": module_ids
+                "module_ids": module_ids,
+                "user_id": global_user["user_id"],
+                "user_name": global_user["first_name"],
             }
             
                     

@@ -7,6 +7,8 @@ from app.Integration.inventory_service import InventoryService
 import json
 from datetime import datetime
 from app.auth.module_permission import validate_module
+from typing import List
+from fastapi import Query
 
 
 router = APIRouter(
@@ -475,6 +477,53 @@ async def get_itr_numbers(
             page=page,
             per_page=per_page
         )
+# =====================================
+# ITR HISTORY
+# =====================================
+@router.get("/itr-history")
+async def get_itr_history(
+
+    request: Request,
+
+    search: str = "",
+
+    status: str = "",
+
+    page: int = 1,
+
+    per_page: int = 20,
+
+    pool=Depends(get_db_pool),
+
+    current_user=Depends(get_current_user)
+
+):
+
+    async with pool.acquire() as conn:
+
+        tenant_schema = getattr(
+            request.state,
+            "schema",
+            None
+        )
+
+        if not tenant_schema:
+
+            return {
+                "status": "error",
+                "message": "Tenant schema not found"
+            }
+
+        return await InventoryService.get_itr_history(
+            conn=conn,
+            tenant_schema=tenant_schema,
+            search=search,
+            status=status,
+            page=page,
+            per_page=per_page
+        )
+
+    
 @router.get("/itr-details/{itr_id}")
 async def get_itr_details(
     itr_id: str,
@@ -687,6 +736,41 @@ async def get_itr_delivery_challan(
             conn=conn,
             tenant_schema=tenant_schema,
             doc_entry=doc_entry
+        )
+
+        return {
+            "status": "success",
+            "data": data
+        }
+
+# =====================================
+# ITR ALLOCATED SERIAL
+@router.get("/itr-allocated-serial/{item_code}/{whs_code}")
+async def get_itr_allocated_serial(
+    request: Request,
+    item_code: str,
+    whs_code: str,
+    serials: str = Query(...),
+    pool=Depends(get_db_pool),
+    current_user: dict = Depends(get_current_user)
+):
+
+    async with pool.acquire() as conn:
+
+        tenant_schema = request.state.schema
+
+        serial_list = [
+            s.strip()
+            for s in serials.split(",")
+            if s.strip()
+        ]
+
+        data = await InventoryService.get_itr_allocated_serial(
+            conn=conn,
+            tenant_schema=tenant_schema,
+            item_code=item_code,
+            whs_code=whs_code,
+            serial_no=serial_list
         )
 
         return {

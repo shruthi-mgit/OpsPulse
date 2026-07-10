@@ -161,7 +161,7 @@ def send_activation_email(
                                 <p style="color:red;">⚠️ Please change your password after login.</p>
 
                                 <div style="text-align:center; margin:30px 0;">
-                                    <a href="https://opspulseb1.web.app/login"
+                                    <a href="https://opspulse.dadamotors.com/login"
                                     target="_blank"
                                     style="
                                             background:#153A7B;

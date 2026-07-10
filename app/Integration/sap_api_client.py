@@ -1099,3 +1099,25 @@ class SAPApiClient:
             query,
             config
         )
+
+    @staticmethod
+    async def get_itr_allocated_serial(
+        config,
+        item_code: str,
+        whs_code: str,
+        itr_serial_no: str
+    ):
+
+        endpoint = (
+            "sml.svc/"
+            "IK_ITR_ALLOCATEDSERIALParameters("
+            f"P_ITEMCODE='{item_code}',"
+            f"P_WHSCODE='{whs_code}',"
+            f"P_ITRSERIALNO='{itr_serial_no}'"
+            ")/IK_ITR_ALLOCATEDSERIAL"
+        )
+
+        return await SAPApiClient.get_all_data(
+            endpoint,
+            config
+        )

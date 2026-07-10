@@ -105,7 +105,7 @@ async def create_config_table(conn):
             smtp_server VARCHAR(100) NOT NULL,
             smtp_port VARCHAR(4) NOT NULL,
 
-            -- 🔥 NEW SAP FIELDS (ADD THESE)
+    
             base_url VARCHAR(255) NOT NULL,
             sap_username VARCHAR(100) NOT NULL,
             sap_password VARCHAR(100) NOT NULL,
@@ -188,7 +188,6 @@ async def create_onboarding_company_table(conn):
             smtp_server VARCHAR(100) NOT NULL,
             smtp_port VARCHAR(4) NOT NULL,
 
-            -- 🔥 NEW SAP FIELDS (ADD THESE)
             base_url VARCHAR(255),
             sap_username VARCHAR(100),
             sap_password VARCHAR(100),
@@ -273,4 +272,4 @@ async def init_global_database(conn):
     await create_onboarding_company_table(conn)
     await create_global_modules_table(conn)
     await insert_default_modules(conn)
-    logger.info("✅ Global schema initialized")
+    logger.info(" Global schema initialized")

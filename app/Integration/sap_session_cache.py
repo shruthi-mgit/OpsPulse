@@ -41,10 +41,24 @@ async def get_session(user_id, schema_id):
         current_time = int(time.time())
 
         if current_time > session["expires_at"]:
-
             await delete_session(user_id, schema_id)
-
             return None
+
+        # Refresh expiry
+        new_expiry = current_time + SESSION_TIMEOUT
+
+        await conn.execute(
+            f"""
+            UPDATE "{schema_id}".b1_sessions
+            SET expires_at = $1,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = $2
+            AND schema_id = $3
+            """,
+            new_expiry,
+            user_id,
+            schema_id
+        )
 
         return {
             "session_id": session["session_id"],
@@ -52,7 +66,6 @@ async def get_session(user_id, schema_id):
             "sap_db": session["sap_db"],
             "password": session["password"]
         }
-
 
 # =========================================================
 # SET SESSION

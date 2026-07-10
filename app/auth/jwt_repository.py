@@ -196,5 +196,5 @@ class JWTRepository:
                 return True
                 
         except Exception as e:
-            logger.error(f"❌ Error deleting JWT by user ID: {e}")
+            logger.error(f"Error deleting JWT by user ID: {e}")
             return False
