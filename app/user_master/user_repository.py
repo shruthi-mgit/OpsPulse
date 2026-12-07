@@ -1,6 +1,25 @@
 import asyncpg
 import json
 
+def safe_json_loads(val, default=None):
+    if default is None:
+        default = []
+    if val is None:
+        return default
+    if isinstance(val, (list, dict)):
+        return val
+    if isinstance(val, str):
+        val_str = val.strip()
+        if not val_str:
+            return default
+        if (val_str.startswith("[") and val_str.endswith("]")) or (val_str.startswith("{") and val_str.endswith("}")):
+            try:
+                return json.loads(val_str)
+            except Exception:
+                return default
+        return [val_str]
+    return default
+
 # ======================================================
 # TENANT USER REPOSITORY
 # ======================================================
@@ -34,6 +53,10 @@ class TenantUserRepository:
                 mobile_number,
                 branch,
                 branch_id,
+                warehouse,
+                warehouse_code,
+                item_group,
+                item_group_code,
                 is_active,
                 created_at
             FROM "{schema_id}".ik_users
@@ -47,14 +70,13 @@ class TenantUserRepository:
 
             user = dict(row)
 
-            if isinstance(user.get("module_ids"), str):
-                user["module_ids"] = json.loads(user["module_ids"])
-
-            if isinstance(user.get("branch"), str):
-                user["branch"] = json.loads(user["branch"])
-
-            if isinstance(user.get("branch_id"), str):
-                user["branch_id"] = json.loads(user["branch_id"])
+            user["module_ids"] = safe_json_loads(user.get("module_ids"))
+            user["branch"] = safe_json_loads(user.get("branch"))
+            user["branch_id"] = safe_json_loads(user.get("branch_id"))
+            user["warehouse"] = safe_json_loads(user.get("warehouse"))
+            user["warehouse_code"] = safe_json_loads(user.get("warehouse_code"))
+            user["item_group"] = safe_json_loads(user.get("item_group"))
+            user["item_group_code"] = safe_json_loads(user.get("item_group_code"))
 
             users.append(user)
 
@@ -98,11 +120,40 @@ class TenantUserRepository:
         )
 
     # =========================
+    # VALIDATE WAREHOUSE
+    # =========================
+    @staticmethod
+    async def validate_warehouse(conn, tenant_schema, warehouse_code):
+
+        return await conn.fetchrow(
+            f'''
+            SELECT warehouse_code
+            FROM "{tenant_schema}".ik_warehouse
+            WHERE warehouse_code = $1
+            ''',
+            warehouse_code
+        )
+
+    # =========================
+    # VALIDATE ITEM GROUP
+    # =========================
+    @staticmethod
+    async def validate_item_group(conn, tenant_schema, item_group_code):
+
+        return await conn.fetchrow(
+            f'''
+            SELECT item_group_code
+            FROM "{tenant_schema}".ik_item_group
+            WHERE item_group_code = $1
+            ''',
+            item_group_code
+        )
+
+    # =========================
     # UPDATE TENANT USER
     # =========================
     @staticmethod
     async def update_tenant_user(conn, tenant_schema, user_id, data_dict):
-
 
         update_fields = []
         values = []
@@ -110,7 +161,10 @@ class TenantUserRepository:
 
         for key, value in data_dict.items():
 
-            if key in ["module_ids", "branch", "branch_id"]:
+            if key == "module_names":
+                continue
+
+            if key in ["module_ids", "branch", "branch_id", "warehouse", "warehouse_code", "item_group", "item_group_code"]:
 
                 value = json.dumps(value)
                 update_fields.append(f"{key} = ${index}::jsonb")
@@ -121,6 +175,9 @@ class TenantUserRepository:
 
             values.append(value)
             index += 1
+
+        if not update_fields:
+            return
 
         values.append(user_id)
 
@@ -141,7 +198,7 @@ class TenantUserRepository:
     @staticmethod
     async def update_global_user(conn, user_id, data_dict):
 
-        allowed_fields = ["first_name", "last_name","email", "mobile_number", "role"]
+        allowed_fields = ["first_name", "last_name", "email", "mobile_number", "role", "is_active"]
 
         update_fields = []
         values = []
@@ -283,7 +340,11 @@ class UserRepository:
                 is_active,
                 module_ids,
                 branch,
-                branch_id
+                branch_id,
+                warehouse,
+                warehouse_code,
+                item_group,
+                item_group_code
             FROM "{schema_id}".ik_users
             WHERE user_id = $1
             AND is_active = TRUE
@@ -296,15 +357,24 @@ class UserRepository:
 
         user = dict(row)
 
-        # Convert JSONB values if returned as string
-        if isinstance(user.get("module_ids"), str):
-            user["module_ids"] = json.loads(user["module_ids"])
-
-        if isinstance(user.get("branch"), str):
-            user["branch"] = json.loads(user["branch"])
-
-        if isinstance(user.get("branch_id"), str):
-            user["branch_id"] = json.loads(user["branch_id"])
+        # Admin does not have restricted modules/branches/warehouses/item_groups assigned
+        if user.get("role") == "Admin":
+            user["module_ids"] = None
+            user["branch"] = None
+            user["branch_id"] = None
+            user["warehouse"] = None
+            user["warehouse_code"] = None
+            user["item_group"] = None
+            user["item_group_code"] = None
+        else:
+            # Convert JSONB values safely for regular users
+            user["module_ids"] = safe_json_loads(user.get("module_ids"))
+            user["branch"] = safe_json_loads(user.get("branch"))
+            user["branch_id"] = safe_json_loads(user.get("branch_id"))
+            user["warehouse"] = safe_json_loads(user.get("warehouse"))
+            user["warehouse_code"] = safe_json_loads(user.get("warehouse_code"))
+            user["item_group"] = safe_json_loads(user.get("item_group"))
+            user["item_group_code"] = safe_json_loads(user.get("item_group_code"))
 
         return user
 
@@ -464,4 +534,75 @@ class UserRepository:
             user_id,
         )
 
+        # -----------------------------
+    # INSERT ACCESS LOG
+    # -----------------------------
+    @staticmethod
+    async def insert_access_log(
+        conn,
+        tenant_schema,
+        user_id,
+        role,
+    ):
+
+        seq = await conn.fetchval(
+            f"""SELECT nextval('"{tenant_schema}".ik_accesslog_seq')"""
+        )
+
+        log_id = f"ACL{seq:05d}"
+
+        await conn.execute(
+            f"""
+            INSERT INTO "{tenant_schema}".ik_accesslog
+            (
+                log_id,
+                user_id,
+                role,
+                login_date,
+                login_time
+            )
+            VALUES
+            (
+                $1,
+                $2,
+                $3,
+                CURRENT_DATE,
+                CURRENT_TIME
+            )
+            """,
+            log_id,
+            user_id,
+            role,
+        )
+
+        return log_id
     
+
+    # -----------------------------
+    # UPDATE LOGOUT TIME
+    # -----------------------------
+    @staticmethod
+    async def update_logout_time(
+        conn,
+        tenant_schema,
+        user_id,
+    ):
+
+        await conn.execute(
+            f"""
+            UPDATE "{tenant_schema}".ik_accesslog
+            SET
+                logout_date = CURRENT_DATE,
+                logout_time = CURRENT_TIME
+            WHERE log_id = (
+                SELECT log_id
+                FROM "{tenant_schema}".ik_accesslog
+                WHERE user_id = $1
+                  AND logout_time IS NULL
+                ORDER BY login_date DESC,
+                         login_time DESC
+                LIMIT 1
+            )
+            """,
+            user_id,
+        )

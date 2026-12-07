@@ -653,16 +653,74 @@ class OnboardingService:
                 updated = await conn.fetchrow(query, *values)
 
                 # =========================
-                # GET USER_ID (COMMON LINK)
+                # CONFIG SYNC (ik_config)
+                # =========================
+                config_fields = [
+                    "base_url", "sap_username", "sap_password", "sap_db",
+                    "email_id", "email_pwd", "smtp_server", "smtp_port"
+                ]
+                config_updates = {
+                    k: data_dict[k] for k in config_fields if k in data_dict
+                }
+                if config_updates and schema_id:
+                    cfg_exists = await conn.fetchval(
+                        """
+                        SELECT 1 FROM ik_opspulse_b1.ik_config
+                        WHERE schema_id = $1
+                        """,
+                        schema_id
+                    )
+                    if cfg_exists:
+                        cfg_fields = []
+                        cfg_values = []
+                        cfg_index = 1
+                        for ck, cv in config_updates.items():
+                            cfg_fields.append(f"{ck} = ${cfg_index}")
+                            cfg_values.append(cv)
+                            cfg_index += 1
+                        cfg_values.append(schema_id)
+                        await conn.execute(
+                            f"""
+                            UPDATE ik_opspulse_b1.ik_config
+                            SET {", ".join(cfg_fields)},
+                                updated_at = NOW()
+                            WHERE schema_id = ${cfg_index}
+                            """,
+                            *cfg_values
+                        )
+
+                        # Invalidate session if SAP credentials or URL changed
+                        sap_fields = ["base_url", "sap_username", "sap_password", "sap_db"]
+                        if any(k in config_updates for k in sap_fields):
+                            try:
+                                await conn.execute(
+                                    f'DELETE FROM "{schema_id}".b1_sessions'
+                                )
+                            except Exception:
+                                pass
+
+                # =========================
+                # GET ADMIN USER FOR SCHEMA
                 # =========================
                 user = await conn.fetchrow(
                     """
-                    SELECT user_id
+                    SELECT user_id, email
                     FROM ik_opspulse_b1.ik_global_users
-                    WHERE schema_id = $1
+                    WHERE schema_id = $1 AND role = 'Admin'
+                    LIMIT 1
                     """,
                     schema_id
                 )
+                if not user:
+                    user = await conn.fetchrow(
+                        """
+                        SELECT user_id, email
+                        FROM ik_opspulse_b1.ik_global_users
+                        WHERE schema_id = $1
+                        LIMIT 1
+                        """,
+                        schema_id
+                    )
 
                 if user:
                     user_id = user["user_id"]
@@ -670,84 +728,104 @@ class OnboardingService:
                     # =========================
                     # EMAIL SYNC
                     # =========================
-                    if "email" in data_dict:
-                        await conn.execute(
-                            """
-                            UPDATE ik_opspulse_b1.ik_global_users
-                            SET email = $1
-                            WHERE user_id = $2
-                            """,
-                            data_dict["email"], user_id
-                        )
+                    if "email" in data_dict and data_dict["email"]:
+                        new_email = data_dict["email"].strip().lower()
+                        existing_email = (user.get("email") or "").strip().lower()
 
-                        await conn.execute(
-                            f"""
-                            UPDATE "{schema_id}".ik_users
-                            SET email = $1
-                            WHERE user_id = $2
-                            """,
-                            data_dict["email"], user_id
-                        )
+                        # Only update email if it actually changed
+                        if new_email != existing_email:
+                            duplicate = await conn.fetchval(
+                                """
+                                SELECT 1
+                                FROM ik_opspulse_b1.ik_global_users
+                                WHERE LOWER(email) = $1 AND user_id != $2
+                                """,
+                                new_email, user_id
+                            )
+                            if duplicate:
+                                raise HTTPException(400, "Email is already in use by another user")
+
+                            await conn.execute(
+                                """
+                                UPDATE ik_opspulse_b1.ik_global_users
+                                SET email = $1, updated_at = NOW()
+                                WHERE user_id = $2
+                                """,
+                                new_email, user_id
+                            )
+
+                            if schema_id:
+                                await conn.execute(
+                                    f"""
+                                    UPDATE "{schema_id}".ik_users
+                                    SET email = $1, updated_at = NOW()
+                                    WHERE user_id = $2
+                                    """,
+                                    new_email, user_id
+                                )
 
                     # =========================
                     # COMPANY NAME SYNC
                     # =========================
-                    if "company_name" in data_dict:
+                    if "company_name" in data_dict and data_dict["company_name"]:
                         await conn.execute(
                             """
                             UPDATE ik_opspulse_b1.ik_global_users
-                            SET company_name = $1
-                            WHERE user_id = $2
+                            SET company_name = $1, updated_at = NOW()
+                            WHERE schema_id = $2
                             """,
-                            data_dict["company_name"], user_id
+                            data_dict["company_name"], schema_id
                         )
 
                     # =========================
                     # USER NAME SYNC
                     # =========================
-                    if "user_name" in data_dict:
-                        first_name = data_dict["user_name"].split(" ")[0]
-                        last_name = " ".join(data_dict["user_name"].split(" ")[1:])
+                    if "user_name" in data_dict and data_dict["user_name"]:
+                        name_parts = data_dict["user_name"].strip().split(" ", 1)
+                        first_name = name_parts[0]
+                        last_name = name_parts[1] if len(name_parts) > 1 else ""
 
                         await conn.execute(
                             """
                             UPDATE ik_opspulse_b1.ik_global_users
-                            SET first_name = $1, last_name = $2
+                            SET first_name = $1, last_name = $2, updated_at = NOW()
                             WHERE user_id = $3
                             """,
                             first_name, last_name, user_id
                         )
 
-                        await conn.execute(
-                            f"""
-                            UPDATE "{schema_id}".ik_users
-                            SET first_name = $1, last_name = $2
-                            WHERE user_id = $3
-                            """,
-                            first_name, last_name, user_id
-                        )
+                        if schema_id:
+                            await conn.execute(
+                                f"""
+                                UPDATE "{schema_id}".ik_users
+                                SET first_name = $1, last_name = $2, updated_at = NOW()
+                                WHERE user_id = $3
+                                """,
+                                first_name, last_name, user_id
+                            )
 
                     # =========================
                     # MOBILE NUMBER SYNC
                     # =========================
-                    if "user_phone_no" in data_dict:
+                    if "user_phone_no" in data_dict and data_dict["user_phone_no"]:
                         await conn.execute(
                             """
                             UPDATE ik_opspulse_b1.ik_global_users
-                            SET mobile_number = $1
+                            SET mobile_number = $1, updated_at = NOW()
                             WHERE user_id = $2
                             """,
                             data_dict["user_phone_no"], user_id
                         )
 
-                        await conn.execute(
-                            f"""
-                            UPDATE "{schema_id}".ik_users
-                            SET mobile_number = $1
-                            WHERE user_id = $2
-                            """,
-                            data_dict["user_phone_no"], user_id
-                        )
+                        if schema_id:
+                            await conn.execute(
+                                f"""
+                                UPDATE "{schema_id}".ik_users
+                                SET mobile_number = $1, updated_at = NOW()
+                                WHERE user_id = $2
+                                """,
+                                data_dict["user_phone_no"], user_id
+                            )
 
         return {
             "message": "Company updated successfully",

@@ -86,6 +86,13 @@ class UserService:
                     schema=system_schema
                 )
 
+                # await UserRepository.insert_access_log(
+                #     conn,
+                #     schema_id,
+                #     global_user["user_id"],
+                #     role
+                # )
+
                 return {
                     "message": "Login successful",
                     "status": "success",
@@ -124,22 +131,28 @@ class UserService:
                 schema_id,
                 global_user["user_id"]
             )
-            module_ids = []
-
             if not tenant_user:
-                raise HTTPException(401, "Tenant user not found")
+                raise HTTPException(404, "User not found in tenant")
 
-            if tenant_user.get("module_ids"):
-                if isinstance(tenant_user["module_ids"], str):
-                    module_ids = json.loads(tenant_user["module_ids"])
-                else:
-                    module_ids = tenant_user["module_ids"]
+            module_ids = tenant_user.get("module_ids") or []
+            if isinstance(module_ids, str):
+                try:
+                    module_ids = json.loads(module_ids)
+                except Exception:
+                    module_ids = []
 
             # -----------------------------
             # TENANT USER ACTIVE CHECK
             # -----------------------------
             if not tenant_user.get("is_active", True):
                 raise HTTPException(403, "User is inactive in tenant")
+
+            branch = tenant_user.get("branch") or []
+            branch_id = tenant_user.get("branch_id") or []
+            warehouse = tenant_user.get("warehouse") or []
+            warehouse_code = tenant_user.get("warehouse_code") or []
+            item_group = tenant_user.get("item_group") or []
+            item_group_code = tenant_user.get("item_group_code") or []
 
             # ==========================================================
             # TOKEN GENERATION
@@ -159,6 +172,14 @@ class UserService:
                 schema=schema_id
             )
 
+            if role not in ["Admin"]:
+                await UserRepository.insert_access_log(
+                    conn,
+                    schema_id,
+                    global_user["user_id"],
+                    role
+                )
+
             # ==========================================================
             # FORCE PASSWORD CHANGE
             # ==========================================================
@@ -172,6 +193,12 @@ class UserService:
                     "schema": schema_id,
                     "global_user_id": global_user["global_user_id"],
                     "module_ids": module_ids,
+                    "branch": branch,
+                    "branch_id": branch_id,
+                    "warehouse": warehouse,
+                    "warehouse_code": warehouse_code,
+                    "item_group": item_group,
+                    "item_group_code": item_group_code,
                     "user_id": global_user["user_id"],
                     "user_name": global_user["first_name"],
                 }
@@ -188,6 +215,12 @@ class UserService:
                 "schema": schema_id,
                 "global_user_id": global_user["global_user_id"],
                 "module_ids": module_ids,
+                "branch": branch,
+                "branch_id": branch_id,
+                "warehouse": warehouse,
+                "warehouse_code": warehouse_code,
+                "item_group": item_group,
+                "item_group_code": item_group_code,
                 "user_id": global_user["user_id"],
                 "user_name": global_user["first_name"],
             }
@@ -271,12 +304,22 @@ class UserService:
 
         jwt_service = JWTService(db_pool)
 
-        await jwt_service.delete_jwt(
-            token=token,
-            schema=schema
-        )
+        async with db_pool.acquire() as conn:
 
-        return {"message": "Logged out successfully"}
+            await jwt_service.delete_jwt(
+                token=token,
+                schema=schema
+            )
+
+            await UserRepository.update_logout_time(
+                conn,
+                schema,
+                user["userId"]
+            )
+
+        return {
+            "message": "Logged out successfully"
+        }
 
     # ==================================================
     # FORGOT PASSWORD
@@ -437,7 +480,7 @@ class UserService:
     ):
 
         role = getattr(request.state, "role", None)
-        tenant_schema = getattr(request.state, "schema", None)
+        token_schema = getattr(request.state, "schema", None)
 
         if role not in ["Admin", "SuperAdmin"]:
             raise HTTPException(403, "Permission denied")
@@ -448,6 +491,9 @@ class UserService:
             exclude_none=True
         )
 
+        # Remove frontend helper fields that do not exist as DB columns
+        data_dict.pop("module_names", None)
+
         if not data_dict:
             raise HTTPException(400, "No fields to update")
 
@@ -457,7 +503,22 @@ class UserService:
             async with db_pool.acquire() as conn:
                 async with conn.transaction():
 
-                    # Check user exists
+                    # Look up user in global table to resolve the exact tenant schema
+                    global_user = await UserRepository.get_global_user(
+                        conn,
+                        user_id
+                    )
+
+                    if not global_user:
+                        raise HTTPException(404, "User not found")
+
+                    tenant_schema = global_user["schema_id"]
+
+                    # Cross-tenant permission check for tenant Admin
+                    if role != "SuperAdmin" and tenant_schema != token_schema:
+                        raise HTTPException(403, "Cross tenant access denied")
+
+                    # Check user exists in tenant schema
                     user = await TenantUserRepository.get_user(
                         conn,
                         tenant_schema,
@@ -465,7 +526,7 @@ class UserService:
                     )
 
                     if not user:
-                        raise HTTPException(404, "User not found")
+                        raise HTTPException(404, "User not found in tenant")
 
                     # Role validation
                     if "role" in data_dict:
@@ -500,8 +561,46 @@ class UserService:
                                     400,
                                     f"Invalid branch_id: {branch_id}"
                                 )
-                
 
+                    # Warehouse validation
+                    if "warehouse_code" in data_dict and data_dict["warehouse_code"]:
+                        if "warehouse" in data_dict and len(data_dict["warehouse"]) != len(data_dict["warehouse_code"]):
+                            raise HTTPException(
+                                400,
+                                "warehouse and warehouse_code count mismatch"
+                            )
+
+                        for whs_code in data_dict["warehouse_code"]:
+                            whs = await TenantUserRepository.validate_warehouse(
+                                conn,
+                                tenant_schema,
+                                whs_code
+                            )
+                            if not whs:
+                                raise HTTPException(
+                                    400,
+                                    f"Invalid warehouse_code: {whs_code}"
+                                )
+
+                    # Item group validation
+                    if "item_group_code" in data_dict and data_dict["item_group_code"]:
+                        if "item_group" in data_dict and len(data_dict["item_group"]) != len(data_dict["item_group_code"]):
+                            raise HTTPException(
+                                400,
+                                "item_group and item_group_code count mismatch"
+                            )
+
+                        for ig_code in data_dict["item_group_code"]:
+                            ig = await TenantUserRepository.validate_item_group(
+                                conn,
+                                tenant_schema,
+                                ig_code
+                            )
+                            if not ig:
+                                raise HTTPException(
+                                    400,
+                                    f"Invalid item_group_code: {ig_code}"
+                                )
 
                     # Update tenant user
                     await TenantUserRepository.update_tenant_user(
@@ -546,6 +645,76 @@ class UserService:
                 status_code=500,
                 detail="Internal Server Error"
             )
+
+    @staticmethod
+    async def update_user_active_status(
+        user_id,
+        is_active,
+        request,
+        db_pool
+    ):
+
+        role = getattr(request.state, "role", None)
+        token_schema = getattr(request.state, "schema", None)
+
+        if role not in ["Admin", "SuperAdmin"]:
+            raise HTTPException(403, "Permission denied")
+
+        try:
+            async with db_pool.acquire() as conn:
+                async with conn.transaction():
+
+                    global_user = await UserRepository.get_global_user(
+                        conn,
+                        user_id
+                    )
+
+                    if not global_user:
+                        raise HTTPException(404, "User not found")
+
+                    tenant_schema = global_user["schema_id"]
+
+                    if role != "SuperAdmin" and tenant_schema != token_schema:
+                        raise HTTPException(403, "Cross tenant access denied")
+
+                    user = await TenantUserRepository.get_user(
+                        conn,
+                        tenant_schema,
+                        user_id
+                    )
+
+                    if not user:
+                        raise HTTPException(404, "User not found in tenant")
+
+                    await TenantUserRepository.update_user_active_status(
+                        conn,
+                        tenant_schema,
+                        user_id,
+                        is_active
+                    )
+
+                    await TenantUserRepository.update_global_user_status(
+                        conn,
+                        user_id,
+                        is_active
+                    )
+
+            action = "activated" if is_active else "deactivated"
+            return {
+                "status": "success",
+                "message": f"User {action} successfully"
+            }
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            print("Update User Active Status Error:", e)
+            raise HTTPException(
+                status_code=500,
+                detail="Internal Server Error"
+            )
+
 class TenantUserService:
 
     @staticmethod
@@ -622,7 +791,40 @@ class TenantUserService:
                         raise HTTPException(
                             400,
                             f"Invalid branch_id: {branch_id}"
-                        )    
+                        )
+
+                # -----------------------------
+                # warehouse validation
+                # -----------------------------
+                if data.warehouse_code:
+                    for whs_code in data.warehouse_code:
+                        whs = await TenantUserRepository.validate_warehouse(
+                            conn,
+                            tenant_schema,
+                            whs_code
+                        )
+                        if not whs:
+                            raise HTTPException(
+                                400,
+                                f"Invalid warehouse_code: {whs_code}"
+                            )
+
+                # -----------------------------
+                # item group validation
+                # -----------------------------
+                if data.item_group_code:
+                    for ig_code in data.item_group_code:
+                        ig = await TenantUserRepository.validate_item_group(
+                            conn,
+                            tenant_schema,
+                            ig_code
+                        )
+                        if not ig:
+                            raise HTTPException(
+                                400,
+                                f"Invalid item_group_code: {ig_code}"
+                            )
+
                 # create users_seq if not exists
                 await conn.execute("""
                 DO $$
@@ -692,11 +894,15 @@ class TenantUserService:
                         schema_id,
                         branch,
                         branch_id,
+                        warehouse,
+                        warehouse_code,
+                        item_group,
+                        item_group_code,
                         created_by,
                         updated_by
                     )
                     VALUES
-                    ($1,$2,$3,$4,$5,$6,$7,TRUE,$8,$9,$10,$11,$12,$13)
+                    ($1,$2,$3,$4,$5,$6,$7,TRUE,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
                     """,
                     user_id,
                     data.first_name,
@@ -707,8 +913,12 @@ class TenantUserService:
                     hashed_password,
                     data.mobile_number,
                     tenant_schema,
-                    json.dumps(data.branch),
-                    json.dumps(data.branch_id),
+                    json.dumps(data.branch or []),
+                    json.dumps(data.branch_id or []),
+                    json.dumps(data.warehouse or []),
+                    json.dumps(data.warehouse_code or []),
+                    json.dumps(data.item_group or []),
+                    json.dumps(data.item_group_code or []),
                     created_by,
                     updated_by,
                 )

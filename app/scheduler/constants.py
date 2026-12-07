@@ -6,11 +6,14 @@ ALLOWED_TYPES = [
     "Bin",
     "Warehouse",
     "MerchantID",
+    "ItemGroup",
     "Item",
     "IncomingPayment",
     "OutgoingPayment",
     "Notification",
     "StockTransfer",
     "InventoryTransferRequest",
+    "BusinessPartnerIncremental",
+    "ItemIncremental",
     "GLOBAL_ERROR"
 ]

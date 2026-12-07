@@ -16,7 +16,8 @@ from app.database import (
     init_db,
     get_db_pool,
     init_global_database,
-    seed_super_admin
+    seed_super_admin,
+    migrate_existing_tenant_schemas
 )
 
 import logging
@@ -25,41 +26,36 @@ from pathlib import Path
 import os
 import sys
 from app.scheduler.scheduler_router import router as scheduler_router
-
-sys.stdout.reconfigure(encoding="utf-8", errors="ignore")
-sys.stderr.reconfigure(encoding="utf-8", errors="ignore")
+from app.core.logging_config import setup_daily_logging, APILoggingMiddleware
 
 # ==========================================================
-# LOGGING
+# LOAD ENV FIRST (Supports EXE directory & normal script)
 # ==========================================================
-
-logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("apscheduler").setLevel(logging.WARNING)
-
-# ==========================================================
-# LOAD ENV
-# ==========================================================
-
-from pathlib import Path
-import os
-import sys
-from dotenv import load_dotenv
 
 if getattr(sys, 'frozen', False):
-    # running as EXE → use current folder
-    BASE_DIR = Path(os.getcwd())
+    # running as EXE → look next to executable first, fallback to current working directory
+    exe_dir = Path(sys.executable).resolve().parent
+    env_path = exe_dir / ".env"
+    if not env_path.exists():
+        env_path = Path(os.getcwd()) / ".env"
+    BASE_DIR = env_path.parent
 else:
     # normal run
     BASE_DIR = Path(__file__).resolve().parent
-
-env_path = BASE_DIR / ".env"
+    env_path = BASE_DIR / ".env"
 
 print("Loading .env from:", env_path)
-
 load_dotenv(dotenv_path=env_path)
 
 print("ENV EMAIL:", os.getenv("SENDER_EMAIL"))
 print("ENV PASSWORD:", "YES" if os.getenv("SENDER_PASSWORD") else "NO")
+
+# ==========================================================
+# LOGGING (Daily rotating log file + terminal capture)
+# ==========================================================
+
+setup_daily_logging()
+logger = logging.getLogger(__name__)
 
 # ==========================================================
 # FASTAPI APP
@@ -69,8 +65,6 @@ app = FastAPI(
     title="OpsPulseB1 API",
     version="1.0.0"
 )
-
-
 
 security = HTTPBearer()
 
@@ -119,6 +113,7 @@ async def startup():
     async with pool.acquire() as conn:
         await init_global_database(conn)
         await seed_super_admin(conn)
+        await migrate_existing_tenant_schemas(conn)
         
 
     # Start scheduler
@@ -135,6 +130,9 @@ async def startup():
 # ==========================================================
 
 configure_security(app)
+
+# Add APILoggingMiddleware as outermost middleware to capture all requests including 401s
+app.add_middleware(APILoggingMiddleware)
 
 # ==========================================================
 # ROUTERS
@@ -179,9 +177,12 @@ if __name__ == "__main__":
 
     print(f"Starting server on {host}:{port}")
 
+    setup_daily_logging()
+
     uvicorn.run(
         app,
         host=host,
         port=port,
+        log_config=None,
         reload=False
     )

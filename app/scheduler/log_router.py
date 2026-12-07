@@ -9,8 +9,8 @@ router = APIRouter(prefix="/logs", tags=["Logs"])
 
 @router.get("/success")
 async def get_success_logs(
-    limit: int = 50,
-    offset: int = 0,
+    page: int = 1,
+    per_page: int = 20,
     type: str = None,
     pool=Depends(get_db_pool),
     current_user: dict = Depends(get_current_user),
@@ -27,16 +27,16 @@ async def get_success_logs(
 
         return await service.get_success_logs(
             tenant_schema,
-            limit,
-            offset,
+            page,
+            per_page,
             type
         )
 
 
 @router.get("/error")
 async def get_error_logs(
-    limit: int = 50,
-    offset: int = 0,
+    page: int = 1,
+    per_page: int = 20,
     type: str = None,
     pool=Depends(get_db_pool),
     current_user: dict = Depends(get_current_user),
@@ -53,8 +53,8 @@ async def get_error_logs(
 
         return await service.get_error_logs(
             tenant_schema,
-            limit,
-            offset,
+            page,
+            per_page,
             type
         )
 
@@ -87,3 +87,43 @@ async def get_scheduler_jobs(
             page,
             limit
         )
+
+@router.get("/failed")
+async def get_my_error_logs(
+    page: int = 1,
+    per_page: int = 20,
+    type: str = None,
+    pool=Depends(get_db_pool),
+    current_user: dict = Depends(get_current_user),
+):
+    async with pool.acquire() as conn:
+        service = LogService(conn)
+
+        return await service.get_my_error_logs(
+            schema=current_user["company_schema"],
+            created_by=current_user["user_id"],
+            limit=per_page,
+            offset=(page - 1) * per_page,
+            type=type
+        )
+
+
+@router.get("/my-success")
+async def get_my_success_logs(
+    page: int = 1,
+    per_page: int = 20,
+    type: str = None,
+    pool=Depends(get_db_pool),
+    current_user: dict = Depends(get_current_user),
+):
+    async with pool.acquire() as conn:
+        service = LogService(conn)
+
+        return await service.get_my_success_logs(
+            schema=current_user["company_schema"],
+            created_by=current_user["user_id"],
+            limit=per_page,
+            offset=(page - 1) * per_page,
+            type=type
+        )
+                

@@ -6,7 +6,7 @@ from app.auth.jwt_filter import get_current_user
 from fastapi import Query
 from app.auth.module_permission import validate_module
 from app.auth.branch_permission import validate_branch
-
+from typing import Optional
 router = APIRouter(prefix="/payment", tags=["Payments"])
 
 # =========================
@@ -637,3 +637,181 @@ async def get_current_user_branches(
             tenant_schema=tenant_schema,
             current_user=current_user
         )
+
+# @router.get("/report")
+# async def payment_report(
+#     request: Request,
+#     payment_type: str = Query("All", description="All / Incoming / Outgoing"),
+#     search: str = Query("", description="Search by payment id, BP code/name, or SAP doc num"),
+#     status: str = Query("", description="Filter by payment status"),
+#     from_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+#     to_date: Optional[str] = Query(None, description="YYYY-MM-DD"),
+#     page: int = Query(1, ge=1),
+#     per_page: int = Query(20, ge=1, le=100),
+#     current_user: dict = Depends(get_current_user),   # your existing auth dependency
+# ):
+#     db_pool = request.app.state.db_pool   # adjust to however you store the pool
+
+#     return await SapPaymentService.get_payment_report(
+#         request=request,
+#         db_pool=db_pool,
+#         current_user=current_user,
+#         payment_type=payment_type,
+#         search=search,
+#         status=status,
+#         from_date=from_date,
+#         to_date=to_date,
+#         page=page,
+#         per_page=per_page,
+#     )
+
+# ==========================
+# FAILED PAYMENTS
+# ==========================
+@router.get("/report/incoming/failed")
+async def get_failed_payments(
+    request: Request,
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1),
+    db_pool=Depends(get_db_pool),
+    current_user: dict = Depends(get_current_user)
+):
+    return await SapPaymentService.get_failed_payments(
+        request=request,
+        db_pool=db_pool,
+        current_user=current_user,
+        page=page,
+        per_page=per_page
+    )
+
+
+# ==========================
+# SUCCESS PAYMENTS
+# ==========================
+@router.get("/report/incoming/success")
+async def get_success_payments(
+    request: Request,
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1),
+    db_pool=Depends(get_db_pool),
+    current_user: dict = Depends(get_current_user)
+):
+    return await SapPaymentService.get_success_payments(
+        request=request,
+        db_pool=db_pool,
+        current_user=current_user,
+        page=page,
+        per_page=per_page
+    )
+
+# ==========================
+# OUTGOING FAILED PAYMENTS
+# ==========================
+@router.get("/report/outgoing/failed")
+async def get_outgoing_failed_payments(
+    request: Request,
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1),
+    db_pool=Depends(get_db_pool),
+    current_user: dict = Depends(get_current_user)
+):
+    return await SapPaymentService.get_outgoing_failed_payments(
+        request=request,
+        db_pool=db_pool,
+        current_user=current_user,
+        page=page,
+        per_page=per_page
+    )
+
+
+# ==========================
+# OUTGOING SUCCESS PAYMENTS
+# ==========================
+@router.get("/report/outgoing/success")
+async def get_outgoing_success_payments(
+    request: Request,
+    page: int = Query(1, ge=1),
+    per_page: int = Query(20, ge=1),
+    db_pool=Depends(get_db_pool),
+    current_user: dict = Depends(get_current_user)
+):
+    return await SapPaymentService.get_outgoing_success_payments(
+        request=request,
+        db_pool=db_pool,
+        current_user=current_user,
+        page=page,
+        per_page=per_page
+    )
+
+# ==========================================================
+# IK_OG_CUSTOMER_BDUE (OUTGOING CUSTOMER BALANCE DUE)
+# ==========================================================
+@router.get("/IK_OG_CUSTOMER_BDUE/{customer_code}/{bpl_id}")
+async def get_ik_og_customer_bdue(
+    customer_code: str,
+    bpl_id: int,
+    request: Request,
+    db_pool=Depends(get_db_pool),
+    current_user: dict = Depends(get_current_user)
+):
+    check_finance_access(request)
+    return await SapPaymentService.get_og_customer_bdue(
+        customer_code=customer_code,
+        bpl_id=bpl_id,
+        request=request,
+        db_pool=db_pool
+    )
+
+# ==========================================================
+# IK_IN_VENDOR_BALANCEDUE (INCOMING VENDOR BALANCE DUE)
+# ==========================================================
+@router.get("/IK_IN_VENDOR_BALANCEDUE/{vendor_code}/{bpl_id}")
+async def get_ik_in_vendor_balancedue(
+    vendor_code: str,
+    bpl_id: int,
+    request: Request,
+    db_pool=Depends(get_db_pool),
+    current_user: dict = Depends(get_current_user)
+):
+    check_finance_access(request)
+    return await SapPaymentService.get_in_vendor_balancedue(
+        vendor_code=vendor_code,
+        bpl_id=bpl_id,
+        request=request,
+        db_pool=db_pool
+    )
+
+# ==========================================================
+# IK_GETLINEINFO_JE (JOURNAL ENTRY LINE INFO)
+# ==========================================================
+@router.get("/IK_GETLINEINFO_JE/{trans_id}/{customer_code}")
+async def get_ik_getlineinfo_je(
+    trans_id: int,
+    customer_code: str,
+    request: Request,
+    db_pool=Depends(get_db_pool),
+    current_user: dict = Depends(get_current_user)
+):
+    check_finance_access(request)
+    return await SapPaymentService.get_line_info_je(
+        trans_id=trans_id,
+        customer_code=customer_code,
+        request=request,
+        db_pool=db_pool
+    )
+
+@router.get("/IK_GETLINEINFO_JE")
+async def get_ik_getlineinfo_je_query(
+    trans_id: int = Query(..., description="Transaction ID (P_TransID)"),
+    customer_code: str = Query(..., description="Customer / BP Code (P_CUSTOMERCODE)"),
+    request: Request = None,
+    db_pool=Depends(get_db_pool),
+    current_user: dict = Depends(get_current_user)
+):
+    check_finance_access(request)
+    return await SapPaymentService.get_line_info_je(
+        trans_id=trans_id,
+        customer_code=customer_code,
+        request=request,
+        db_pool=db_pool
+    )

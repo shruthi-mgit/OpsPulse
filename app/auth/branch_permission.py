@@ -20,6 +20,12 @@ async def validate_branch(
             detail="Invalid user session"
         )
 
+    # Admins and SuperAdmins have access to all branches
+    role = current_user.get("role")
+    roles = current_user.get("roles", [])
+    if role in ["Admin", "SuperAdmin"] or any(r in ["Admin", "SuperAdmin"] for r in roles):
+        return True
+
     async with db_pool.acquire() as conn:
 
         user = await conn.fetchrow(

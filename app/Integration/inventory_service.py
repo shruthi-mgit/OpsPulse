@@ -1,11 +1,19 @@
-from asyncpg import Connection
-from app.Integration.sap_api_client import SAPApiClient
-from app.config.config_service import get_sap_config_by_schema
-from datetime import datetime
-from fastapi import HTTPException
-from app.scheduler.log_service import LogService
+import json
 import copy
 from datetime import datetime
+from asyncpg import Connection
+from fastapi import HTTPException
+from app.Integration.sap_api_client import SAPApiClient
+from app.config.config_service import get_sap_config_by_schema
+from app.scheduler.log_service import LogService
+
+
+def _truncate_str(value, max_len: int):
+    """Safely truncate string values to match DB column length limits."""
+    if value is None:
+        return None
+    return str(value)[:max_len]
+
 
 class InventoryService:
 
@@ -16,47 +24,119 @@ class InventoryService:
     async def get_warehouses(
         conn: Connection,
         tenant_schema: str,
-        search: str = ""
+        search: str = "",
+        user_id: str = None,
+        role: str = None
     ):
+
+        user_warehouses = None
+        if user_id and role not in ["Admin", "SuperAdmin"]:
+            user_row = await conn.fetchrow(
+                f"""
+                SELECT warehouse_code
+                FROM "{tenant_schema}".ik_users
+                WHERE user_id = $1
+                """,
+                user_id
+            )
+            if user_row and user_row.get("warehouse_code"):
+                wh_data = user_row["warehouse_code"]
+                wh_list = json.loads(wh_data) if isinstance(wh_data, str) else wh_data
+                if isinstance(wh_list, list) and len(wh_list) > 0:
+                    user_warehouses = [str(x) for x in wh_list if x]
+
+        params = [f"%{search}%"]
+        conditions = [
+            "(warehouse_code ILIKE $1 OR warehouse_name ILIKE $1)",
+            "is_active = TRUE"
+        ]
+
+        if user_warehouses:
+            params.append(user_warehouses)
+            conditions.append(f"warehouse_code = ANY(${len(params)})")
+
+        where_clause = " AND ".join(conditions)
 
         query = f"""
             SELECT
-
                 warehouse_code,
-
                 warehouse_name,
-
                 city,
-
                 state,
-
                 country,
-
                 branch_id,
-
                 is_bin_activated,
-
                 is_active,
-
                 created_at,
-
                 updated_at
-
             FROM "{tenant_schema}".ik_warehouse
-
-            WHERE
-            (
-                warehouse_code ILIKE $1
-                OR warehouse_name ILIKE $1
-            )
-            AND is_active = TRUE
-
+            WHERE {where_clause}
             ORDER BY warehouse_name
         """
 
         return await conn.fetch(
             query,
-            f"%{search}%"
+            *params
+        )
+
+    # =====================================
+    # ITEM GROUPS
+    # =====================================
+    @staticmethod
+    async def get_item_groups(
+        conn: Connection,
+        tenant_schema: str,
+        search: str = "",
+        user_id: str = None,
+        role: str = None
+    ):
+
+        user_item_groups = None
+        if user_id and role not in ["Admin", "SuperAdmin"]:
+            user_row = await conn.fetchrow(
+                f"""
+                SELECT item_group_code
+                FROM "{tenant_schema}".ik_users
+                WHERE user_id = $1
+                """,
+                user_id
+            )
+            if user_row and user_row.get("item_group_code"):
+                ig_data = user_row["item_group_code"]
+                ig_list = json.loads(ig_data) if isinstance(ig_data, str) else ig_data
+                if isinstance(ig_list, list) and len(ig_list) > 0:
+                    user_item_groups = [str(x) for x in ig_list if x]
+
+        params = [f"%{search}%"]
+        conditions = [
+            "(item_group_code ILIKE $1 OR item_group_name ILIKE $1)",
+            "is_active = TRUE"
+        ]
+
+        if user_item_groups:
+            params.append(user_item_groups)
+            conditions.append(f"item_group_code = ANY(${len(params)})")
+
+        where_clause = " AND ".join(conditions)
+
+        query = f"""
+            SELECT
+                item_group_code,
+                item_group_name,
+                is_active,
+                created_at,
+                created_by,
+                updated_at,
+                updated_by,
+                schema_id
+            FROM "{tenant_schema}".ik_item_group
+            WHERE {where_clause}
+            ORDER BY item_group_name
+        """
+
+        return await conn.fetch(
+            query,
+            *params
         )
 
     # =====================================
@@ -66,51 +146,112 @@ class InventoryService:
     async def get_items(
         conn: Connection,
         tenant_schema: str,
-        search: str = ""
+        search: str = "",
+        user_id: str = None,
+        role: str = None,
+        warehouse_code: str = "",
+        item_group_code: str = ""
     ):
+
+        user_item_groups = None
+        user_warehouses = None
+
+        if user_id and role not in ["Admin", "SuperAdmin"]:
+            user_row = await conn.fetchrow(
+                f"""
+                SELECT item_group_code, warehouse_code
+                FROM "{tenant_schema}".ik_users
+                WHERE user_id = $1
+                """,
+                user_id
+            )
+            if user_row:
+                if user_row.get("item_group_code"):
+                    ig_data = user_row["item_group_code"]
+                    ig_list = json.loads(ig_data) if isinstance(ig_data, str) else ig_data
+                    if isinstance(ig_list, list) and len(ig_list) > 0:
+                        user_item_groups = [str(x) for x in ig_list if x]
+
+                if user_row.get("warehouse_code"):
+                    wh_data = user_row["warehouse_code"]
+                    wh_list = json.loads(wh_data) if isinstance(wh_data, str) else wh_data
+                    if isinstance(wh_list, list) and len(wh_list) > 0:
+                        user_warehouses = [str(x) for x in wh_list if x]
+
+        params = [f"%{search}%"]
+        conditions = [
+            "(item_code ILIKE $1 OR item_name ILIKE $1)",
+            "(valid = 'tYES' OR valid = 'Y' OR valid IS NULL OR valid = '')"
+        ]
+
+        # Prepare item group filters (supports comma-separated, codes, and names)
+        ig_filters = []
+        if item_group_code:
+            if isinstance(item_group_code, str):
+                ig_filters = [str(x).strip() for x in item_group_code.split(",") if str(x).strip()]
+            elif isinstance(item_group_code, list):
+                ig_filters = [str(x).strip() for x in item_group_code if str(x).strip()]
+        elif user_item_groups:
+            ig_filters = user_item_groups
+
+        if ig_filters:
+            resolved_ig = []
+            for ig in ig_filters:
+                if not ig.isdigit():
+                    # Resolve group name to code if name was passed
+                    code = await conn.fetchval(
+                        f"""
+                        SELECT item_group_code 
+                        FROM "{tenant_schema}".ik_item_group 
+                        WHERE item_group_name ILIKE $1 
+                        LIMIT 1
+                        """,
+                        ig
+                    )
+                    if code:
+                        resolved_ig.append(str(code).strip())
+                    else:
+                        resolved_ig.append(ig)
+                else:
+                    resolved_ig.append(ig)
+
+            params.append(resolved_ig)
+            conditions.append(f"TRIM(CAST(item_group_code AS TEXT)) = ANY(${len(params)})")
+
+        # Prepare warehouse filters
+        if warehouse_code:
+            wh_filters = [str(x).strip() for x in str(warehouse_code).split(",") if str(x).strip()]
+            if wh_filters:
+                params.append(wh_filters)
+                conditions.append(f"TRIM(CAST(default_warehouse AS TEXT)) = ANY(${len(params)})")
+        elif user_warehouses:
+            params.append(user_warehouses)
+            conditions.append(f"(TRIM(CAST(default_warehouse AS TEXT)) = ANY(${len(params)}) OR default_warehouse IS NULL OR default_warehouse = '')")
+
+        where_clause = " AND ".join(conditions)
 
         query = f"""
             SELECT
-
                 item_code,
-
                 item_name,
-
                 item_group_code,
-
                 inventory_item,
-
                 sales_item,
-
                 purchase_item,
-
                 default_warehouse,
-
                 manage_serial,
-
                 manage_batch,
-
                 valid,
-
                 created_at,
-
                 updated_at
-
             FROM "{tenant_schema}".ik_item
-
-            WHERE
-            (
-                item_code ILIKE $1
-                OR item_name ILIKE $1
-            )
-            AND valid = 'tYES'
-
+            WHERE {where_clause}
             ORDER BY item_name
         """
 
         return await conn.fetch(
             query,
-            f"%{search}%"
+            *params
         )
 
     # =====================================
@@ -417,7 +558,7 @@ class InventoryService:
                         transfer_id,
 
                         line.get("ItemCode"),
-                        line.get("ItemDescription"),
+                        _truncate_str(line.get("ItemDescription"), 100),
 
                         line.get(
                             "FromWarehouseCode"
@@ -1063,7 +1204,7 @@ class InventoryService:
                         itr_item_line_id,
                         itr_id,
                         line.get("ItemCode"),
-                        line.get("ItemDescription"),
+                        _truncate_str(line.get("ItemDescription"), 100),
                         line.get("FromWarehouseCode"),
                         line.get("WarehouseCode"),
                         line.get("Quantity"),
@@ -2235,3 +2376,405 @@ class InventoryService:
                 for row in rows
             ]
         }
+
+    @staticmethod
+    async def get_stock_transfer_success(
+        request,
+        db_pool,
+        current_user,
+        page: int = 1,
+        per_page: int = 20
+    ):
+        tenant_schema = getattr(request.state, "schema")
+        user_id = str(current_user.get("user_id"))
+
+        async with db_pool.acquire() as conn:
+
+            query = f"""
+            SELECT
+                h.it_id,
+                h.it_date,
+                h.from_wh_code,
+                h.to_wh_code,
+                h.branch,
+                h.sap_docentry,
+                h.sap_docnum,
+                h.sap_status,
+                h.status,
+                h.created_by,
+                h.created_at,
+
+                s.success_id,
+                s.executed_at,
+                s.success_desc,
+                s.json AS sap_response
+
+            FROM "{tenant_schema}".ik_it_header h
+
+            LEFT JOIN "{tenant_schema}".ik_success s
+                ON s.success_desc ILIKE '%' || h.it_id || '%'
+                AND s.type = 'StockTransfer'
+
+            WHERE
+                h.created_by = $1
+                AND h.sap_status = 'Posted'
+
+            ORDER BY h.created_at DESC
+            LIMIT $2
+            OFFSET $3
+            """
+
+            rows = await conn.fetch(
+                query,
+                user_id,
+                per_page,
+                (page - 1) * per_page
+            )
+
+            return {
+                "status": "success",
+                "count": len(rows),
+                "data": [dict(r) for r in rows]
+            }
+
+    @staticmethod
+    async def get_stock_transfer_success(
+        request,
+        db_pool,
+        current_user,
+        page: int = 1,
+        per_page: int = 20
+    ):
+        tenant_schema = getattr(request.state, "schema")
+        user_id = str(current_user.get("user_id"))
+
+        async with db_pool.acquire() as conn:
+
+            total_records = await conn.fetchval(f"""
+                SELECT COUNT(*)
+                FROM "{tenant_schema}".ik_it_header
+                WHERE created_by = $1
+                AND sap_status = 'Posted'
+            """, user_id)
+
+            total_pages = (
+                (total_records + per_page - 1) // per_page
+                if total_records else 1
+            )
+
+            query = f"""
+            SELECT
+                h.it_id,
+                h.it_date,
+                h.from_wh_code,
+                h.to_wh_code,
+                h.branch,
+                h.sap_docentry,
+                h.sap_docnum,
+                h.sap_status,
+                h.status,
+                h.created_by,
+                h.created_at,
+
+                s.success_id,
+                s.executed_at,
+                s.success_desc,
+                s.json AS sap_response
+
+            FROM "{tenant_schema}".ik_it_header h
+
+            LEFT JOIN "{tenant_schema}".ik_success s
+                ON s.success_desc ILIKE '%' || h.it_id || '%'
+                AND s.type = 'StockTransfer'
+
+            WHERE
+                h.created_by = $1
+                AND h.sap_status = 'Posted'
+
+            ORDER BY h.created_at DESC
+            LIMIT $2
+            OFFSET $3
+            """
+
+            rows = await conn.fetch(
+                query,
+                user_id,
+                per_page,
+                (page - 1) * per_page
+            )
+
+            return {
+                "status": "success",
+                "meta": {
+                    "page": page,
+                    "per_page": per_page,
+                    "total_records": total_records,
+                    "total_pages": total_pages
+                },
+                "count": len(rows),
+                "data": [dict(row) for row in rows]
+            }
+
+    @staticmethod
+    async def get_stock_transfer_failed(
+        request,
+        db_pool,
+        current_user,
+        page: int = 1,
+        per_page: int = 20
+    ):
+        tenant_schema = getattr(request.state, "schema")
+        user_id = str(current_user.get("user_id"))
+
+        async with db_pool.acquire() as conn:
+
+            total_records = await conn.fetchval(f"""
+                SELECT COUNT(*)
+                FROM "{tenant_schema}".ik_it_header
+                WHERE created_by = $1
+                AND sap_status = 'Failed'
+            """, user_id)
+
+            total_pages = (
+                (total_records + per_page - 1) // per_page
+                if total_records else 1
+            )
+
+            query = f"""
+            SELECT
+                h.it_id,
+                h.it_date,
+                h.from_wh_code,
+                h.to_wh_code,
+                h.branch,
+                h.sap_docentry,
+                h.sap_docnum,
+                h.sap_status,
+                h.status,
+                h.created_by,
+                h.created_at,
+
+                e.error_id,
+                e.executed_at,
+                e.error_desc,
+                e.json AS error_response
+
+            FROM "{tenant_schema}".ik_it_header h
+
+            LEFT JOIN LATERAL
+            (
+                SELECT
+                    error_id,
+                    executed_at,
+                    error_desc,
+                    json
+                FROM "{tenant_schema}".ik_error e
+                WHERE
+                    e.type = 'StockTransfer'
+                    AND e.created_by = $1
+                    AND e.created_by = h.created_by
+                    AND e.executed_at >= h.created_at
+                    AND e.executed_at <= h.created_at + INTERVAL '5 seconds'
+                ORDER BY e.executed_at ASC
+                LIMIT 1
+            ) e ON TRUE
+
+            WHERE
+                h.created_by = $1
+                AND h.sap_status = 'Failed'
+
+            ORDER BY h.created_at DESC
+            LIMIT $2
+            OFFSET $3
+            """
+
+            rows = await conn.fetch(
+                query,
+                user_id,
+                per_page,
+                (page - 1) * per_page
+            )
+
+            return {
+                "status": "success",
+                "meta": {
+                    "page": page,
+                    "per_page": per_page,
+                    "total_records": total_records,
+                    "total_pages": total_pages
+                },
+                "count": len(rows),
+                "data": [dict(row) for row in rows]
+            }
+
+    @staticmethod
+    async def get_itr_success(
+        request,
+        db_pool,
+        current_user,
+        page: int = 1,
+        per_page: int = 20
+    ):
+        tenant_schema = getattr(request.state, "schema")
+        user_id = str(current_user.get("user_id"))
+
+        async with db_pool.acquire() as conn:
+
+            total_records = await conn.fetchval(f"""
+                SELECT COUNT(*)
+                FROM "{tenant_schema}".ik_itr_header
+                WHERE created_by = $1
+                AND sap_status = 'Posted'
+            """, user_id)
+
+            total_pages = (
+                (total_records + per_page - 1) // per_page
+                if total_records else 1
+            )
+
+            query = f"""
+            SELECT
+                h.itr_id,
+                h.itr_date,
+                h.from_wh_code,
+                h.to_wh_code,
+                h.branch,
+                h.sap_docentry,
+                h.sap_docnum,
+                h.sap_status,
+                h.status,
+                h.created_by,
+                h.created_at,
+
+                s.success_id,
+                s.executed_at,
+                s.success_desc,
+                s.json AS sap_response
+
+            FROM "{tenant_schema}".ik_itr_header h
+
+            LEFT JOIN "{tenant_schema}".ik_success s
+                ON s.success_desc ILIKE '%' || h.itr_id || '%'
+                AND s.type = 'InventoryTransferRequest'
+
+            WHERE
+                h.created_by = $1
+                AND h.sap_status = 'Posted'
+
+            ORDER BY h.created_at DESC
+
+            LIMIT $2
+            OFFSET $3
+            """
+
+            rows = await conn.fetch(
+                query,
+                user_id,
+                per_page,
+                (page - 1) * per_page
+            )
+
+            return {
+                "status": "success",
+                "meta": {
+                    "page": page,
+                    "per_page": per_page,
+                    "total_records": total_records,
+                    "total_pages": total_pages
+                },
+                "count": len(rows),
+                "data": [dict(row) for row in rows]
+            }
+
+    @staticmethod
+    async def get_itr_failed(
+        request,
+        db_pool,
+        current_user,
+        page: int = 1,
+        per_page: int = 20
+    ):
+        tenant_schema = getattr(request.state, "schema")
+        user_id = str(current_user.get("user_id"))
+
+        async with db_pool.acquire() as conn:
+
+            total_records = await conn.fetchval(f"""
+                SELECT COUNT(*)
+                FROM "{tenant_schema}".ik_itr_header
+                WHERE created_by = $1
+                AND sap_status = 'Failed'
+            """, user_id)
+
+            total_pages = (
+                (total_records + per_page - 1) // per_page
+                if total_records else 1
+            )
+
+            query = f"""
+            SELECT
+                h.itr_id,
+                h.itr_date,
+                h.from_wh_code,
+                h.to_wh_code,
+                h.branch,
+                h.sap_docentry,
+                h.sap_docnum,
+                h.sap_status,
+                h.status,
+                h.created_by,
+                h.created_at,
+
+                e.error_id,
+                e.executed_at,
+                e.error_desc,
+                e.json AS error_response
+
+            FROM "{tenant_schema}".ik_itr_header h
+
+            LEFT JOIN LATERAL
+            (
+                SELECT
+                    error_id,
+                    executed_at,
+                    error_desc,
+                    json
+                FROM "{tenant_schema}".ik_error e
+                WHERE
+                    e.type = 'InventoryTransferRequest'
+                    AND e.created_by = $1
+                    AND e.created_by = h.created_by
+                    AND e.executed_at >= h.created_at
+                    AND e.executed_at <= h.created_at + INTERVAL '5 seconds'
+                ORDER BY e.executed_at ASC
+                LIMIT 1
+            ) e ON TRUE
+
+            WHERE
+                h.created_by = $1
+                AND h.sap_status = 'Failed'
+
+            ORDER BY h.created_at DESC
+
+            LIMIT $2
+            OFFSET $3
+            """
+
+            rows = await conn.fetch(
+                query,
+                user_id,
+                per_page,
+                (page - 1) * per_page
+            )
+
+            return {
+                "status": "success",
+                "meta": {
+                    "page": page,
+                    "per_page": per_page,
+                    "total_records": total_records,
+                    "total_pages": total_pages
+                },
+                "count": len(rows),
+                "data": [dict(row) for row in rows]
+            }

@@ -53,21 +53,23 @@ async def get_warehouses(
         return await InventoryService.get_warehouses(
             conn=conn,
             tenant_schema=tenant_schema,
-            search=search
+            search=search,
+            user_id=current_user.get("user_id"),
+            role=current_user.get("role")
         )
 
 
 # =====================================
-# ITEMS
+# ITEM GROUPS
 # =====================================
-@router.get("/items")
-async def get_items(
+@router.get("/item-groups")
+async def get_item_groups(
 
     request: Request,
 
     search: str = Query(
         "",
-        description="Search item"
+        description="Search item group"
     ),
 
     pool = Depends(get_db_pool),
@@ -90,10 +92,84 @@ async def get_items(
                 "message": "Tenant schema not found"
             }
 
+        return await InventoryService.get_item_groups(
+            conn=conn,
+            tenant_schema=tenant_schema,
+            search=search,
+            user_id=current_user.get("user_id"),
+            role=current_user.get("role")
+        )
+
+
+# =====================================
+# ITEMS
+# =====================================
+@router.get("/items")
+async def get_items(
+
+    request: Request,
+
+    search: str = Query(
+        "",
+        description="Search item"
+    ),
+
+    warehouse_code: str = Query(
+        "",
+        description="Filter by warehouse code"
+    ),
+
+    whs_code: str = Query(
+        "",
+        description="Alias for warehouse code"
+    ),
+
+    item_group_code: str = Query(
+        "",
+        description="Filter by item group code"
+    ),
+
+    item_group_no: str = Query(
+        "",
+        description="Alias for item group code / number"
+    ),
+
+    item_group: str = Query(
+        "",
+        description="Alias for item group"
+    ),
+
+    pool = Depends(get_db_pool),
+
+    current_user: dict = Depends(get_current_user)
+
+):
+
+    async with pool.acquire() as conn:
+
+        tenant_schema = getattr(
+            request.state,
+            "schema",
+            None
+        )
+
+        if not tenant_schema:
+            return {
+                "status": "error",
+                "message": "Tenant schema not found"
+            }
+
+        effective_whs = warehouse_code or whs_code or ""
+        effective_ig = item_group_code or item_group_no or item_group or ""
+
         return await InventoryService.get_items(
             conn=conn,
             tenant_schema=tenant_schema,
-            search=search
+            search=search,
+            user_id=current_user.get("user_id"),
+            role=current_user.get("role"),
+            warehouse_code=effective_whs,
+            item_group_code=effective_ig
         )
 
 
@@ -777,3 +853,82 @@ async def get_itr_allocated_serial(
             "status": "success",
             "data": data
         }
+
+# =====================================
+# STOCK TRANSFER SUCCESS REPORT
+# =====================================
+@router.get("/stock-transfer/report/success")
+async def get_stock_transfer_success(
+    request: Request,
+    page: int = 1,
+    per_page: int = 20,
+    db_pool=Depends(get_db_pool),
+    current_user=Depends(get_current_user)
+):
+    return await InventoryService.get_stock_transfer_success(
+        request=request,
+        db_pool=db_pool,
+        current_user=current_user,
+        page=page,
+        per_page=per_page
+    )
+
+
+# =====================================
+# STOCK TRANSFER FAILED REPORT
+# =====================================
+@router.get("/stock-transfer/report/failed")
+async def get_stock_transfer_failed(
+    request: Request,
+    page: int = 1,
+    per_page: int = 20,
+    db_pool=Depends(get_db_pool),
+    current_user=Depends(get_current_user)
+):
+    return await InventoryService.get_stock_transfer_failed(
+        request=request,
+        db_pool=db_pool,
+        current_user=current_user,
+        page=page,
+        per_page=per_page
+    )
+
+
+# =====================================
+# INVENTORY TRANSFER REQUEST SUCCESS REPORT
+# =====================================
+@router.get("/inventory-transfer-request/report/success")
+async def get_itr_success(
+    request: Request,
+    page: int = 1,
+    per_page: int = 20,
+    db_pool=Depends(get_db_pool),
+    current_user=Depends(get_current_user)
+):
+    return await InventoryService.get_itr_success(
+        request=request,
+        db_pool=db_pool,
+        current_user=current_user,
+        page=page,
+        per_page=per_page
+    )
+
+
+# =====================================
+# INVENTORY TRANSFER REQUEST FAILED REPORT
+# =====================================
+@router.get("/inventory-transfer-request/report/failed")
+async def get_itr_failed(
+    request: Request,
+    page: int = 1,
+    per_page: int = 20,
+    db_pool=Depends(get_db_pool),
+    current_user=Depends(get_current_user)
+):
+    return await InventoryService.get_itr_failed(
+        request=request,
+        db_pool=db_pool,
+        current_user=current_user,
+        page=page,
+        per_page=per_page
+    )

@@ -12,6 +12,10 @@ class CreateTenantUserRequest(BaseModel):
     mobile_number: str
     branch: list[str]
     branch_id: list[str]
+    warehouse: Optional[list[str]] = []
+    warehouse_code: Optional[list[str]] = []
+    item_group: Optional[list[str]] = []
+    item_group_code: Optional[list[str]] = []
     module_ids: list[str]
 # ==================================================
 # LOGIN
@@ -64,6 +68,10 @@ class UpdateTenantUserRequest(BaseModel):
     role: str | None = None
     branch_id: list[str] | None = None
     branch: list[str] | None = None
+    warehouse_code: list[str] | None = None
+    warehouse: list[str] | None = None
+    item_group_code: list[str] | None = None
+    item_group: list[str] | None = None
     is_active: bool | None = None
     email: str | None = None
     module_ids: list[str] | None = None

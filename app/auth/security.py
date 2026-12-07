@@ -27,6 +27,8 @@ OPTIONAL_AUTH_ENDPOINTS = {
 # Fully public endpoints (no auth processing at all)
 PUBLIC_ENDPOINTS = {
     "/Opspulseb1/api/user_master/login-authenticate",
+    "/Fairdealb1/api/user_master/login-authenticate",
+    "/user_master/login-authenticate",
     "/api/onboarding_form/basic_onboarding/company-logo",
     "/Opspulseb1/api/payment/incoming/patch_paymeans_lines_by_payment_id/{payment_id}",
 }
@@ -77,6 +79,7 @@ class JWTAuthenticationMiddleware(BaseHTTPMiddleware):
         if (
             any(path.startswith(endpoint) for endpoint in PUBLIC_ENDPOINTS)
             or any(path.startswith(prefix) for prefix in PUBLIC_PREFIXES)
+            or path.endswith("/login-authenticate")
         ):
             return await call_next(request)
 

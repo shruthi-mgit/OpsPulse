@@ -28,6 +28,7 @@ async def create_global_sequences(conn):
         CREATE SEQUENCE IF NOT EXISTS ik_opspulse_b1.global_user_seq START 1;
         CREATE SEQUENCE IF NOT EXISTS ik_opspulse_b1.company_seq START 1;
         CREATE SEQUENCE IF NOT EXISTS ik_opspulse_b1.user_seq START 1;
+        CREATE SEQUENCE IF NOT EXISTS ik_opspulse_b1.users_seq START 1;
         CREATE SEQUENCE IF NOT EXISTS ik_opspulse_b1.success_seq START 1;
         CREATE SEQUENCE IF NOT EXISTS ik_opspulse_b1.error_seq START 1;
         CREATE SEQUENCE IF NOT EXISTS ik_opspulse_b1.vendor_seq START 1;

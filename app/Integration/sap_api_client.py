@@ -1,3 +1,4 @@
+from urllib.parse import urlsplit
 import httpx
 
 from app.Integration.sap_session_cache import (
@@ -86,9 +87,36 @@ class SAPApiClient:
     # GENERIC PAGINATION
     # =========================
     @staticmethod
+    def _resolve_next_endpoint(next_link: str, base_url: str, is_sml: bool = False) -> str:
+        if not next_link:
+            return None
+
+        cleaned = next_link.strip()
+        if cleaned.startswith("http://") or cleaned.startswith("https://"):
+            split = urlsplit(cleaned)
+            base_path = urlsplit(base_url).path.rstrip("/")
+            path = split.path
+            if base_path and path.startswith(base_path):
+                path = path[len(base_path):]
+            path = path.lstrip("/")
+            query = f"?{split.query}" if split.query else ""
+            cleaned = f"{path}{query}"
+        else:
+            cleaned = cleaned.lstrip("/")
+
+        if is_sml and not cleaned.startswith("sml.svc/"):
+            if cleaned.startswith("sml.svc"):
+                cleaned = f"sml.svc/{cleaned[len('sml.svc'):].lstrip('/')}"
+            else:
+                cleaned = f"sml.svc/{cleaned}"
+
+        return cleaned
+
+    @staticmethod
     async def get_all_data(endpoint: str, config: dict):
 
-        base_url = config["base_url"]
+        base_url = config["base_url"].rstrip("/")
+        is_sml = "sml.svc" in endpoint
 
         all_data = []
         next_endpoint = endpoint
@@ -97,14 +125,14 @@ class SAPApiClient:
 
         while next_endpoint:
 
-            url = f"{base_url}/{next_endpoint}"
+            url = f"{base_url}/{next_endpoint.lstrip('/')}"
 
             r = await SAPApiClient.client.get(
                 url,
                 cookies=cookies
             )
 
-            if r.status_code == 401:
+            if r.status_code == 401 or (r.status_code == 500 and "session" in r.text.lower()):
 
                 await delete_session(
                     config["user_id"],
@@ -140,23 +168,18 @@ class SAPApiClient:
             )
 
             next_link = data.get("@odata.nextLink")
-
-            if next_link:
-                next_endpoint = next_link.replace(
-                    f"{base_url}/",
-                    ""
-                )
-            else:
-                next_endpoint = None
+            next_endpoint = SAPApiClient._resolve_next_endpoint(next_link, base_url, is_sml)
 
         return all_data
+
     # =========================
     # STREAM PAGINATION
     # =========================
     @staticmethod
     async def stream_data(endpoint: str, config: dict):
 
-        base_url = config["base_url"]
+        base_url = config["base_url"].rstrip("/")
+        is_sml = "sml.svc" in endpoint
 
         next_endpoint = endpoint
 
@@ -164,16 +187,14 @@ class SAPApiClient:
 
         while next_endpoint:
 
-            url = f"{base_url}/{next_endpoint}"
-
-            
+            url = f"{base_url}/{next_endpoint.lstrip('/')}"
 
             r = await SAPApiClient.client.get(
                 url,
                 cookies=cookies
             )
 
-            if r.status_code == 401:
+            if r.status_code == 401 or (r.status_code == 500 and "session" in r.text.lower()):
 
                 await delete_session(
                     config["user_id"],
@@ -182,8 +203,13 @@ class SAPApiClient:
 
                 cookies = await SAPApiClient.login(config)
 
+                r = await SAPApiClient.client.get(
+                    url,
+                    cookies=cookies
+                )
 
-            r.raise_for_status()
+            if r.status_code >= 400:
+                r.raise_for_status()
 
             data = r.json()
 
@@ -191,14 +217,8 @@ class SAPApiClient:
             yield data.get("value", [])
 
             next_link = data.get("@odata.nextLink")
+            next_endpoint = SAPApiClient._resolve_next_endpoint(next_link, base_url, is_sml)
 
-            if next_link:
-                next_endpoint = next_link.replace(
-                    f"{base_url}/",
-                    ""
-                )
-            else:
-                next_endpoint = None
     # =========================
     # MASTER APIs
     # =========================
@@ -212,6 +232,12 @@ class SAPApiClient:
     async def get_banks_all(config):
         return await SAPApiClient.get_all_data(
             "Banks?$select=BankCode,BankName", config
+        )
+
+    @staticmethod
+    async def get_item_groups_all(config):
+        return await SAPApiClient.get_all_data(
+            "ItemGroups?$select=Number,GroupName", config
         )
 
     @staticmethod
@@ -251,6 +277,29 @@ class SAPApiClient:
             config
         ):
             yield page
+
+    @staticmethod
+    async def get_bp_incremental(config, update_date: str, update_time: str):
+        query = (
+            "BusinessPartners?"
+            "$select="
+            "CardCode,"
+            "CardName,"
+            "CardType,"
+            "City,"
+            "ZipCode,"
+            "Country,"
+            "EmailAddress,"
+            "Phone1,"
+            "Cellular,"
+            "CurrentAccountBalance,"
+            "FederalTaxID,"
+            "DebitorAccount"
+            f"&$filter=(CardType eq 'cCustomer' or CardType eq 'cSupplier') and (UpdateDate gt '{update_date}' or (UpdateDate eq '{update_date}' and UpdateTime ge '{update_time}'))"
+        )
+        async for page in SAPApiClient.stream_data(query, config):
+            yield page
+
     @staticmethod
     async def get_bp_customers(config):
         query = (
@@ -311,6 +360,26 @@ class SAPApiClient:
             query,
             config
         ):
+            yield page
+
+    @staticmethod
+    async def get_items_incremental(config, update_date: str, update_time: str):
+        query = (
+            "Items?"
+            "$select="
+            "ItemCode,"
+            "ItemName,"
+            "ItemsGroupCode,"
+            "InventoryItem,"
+            "SalesItem,"
+            "PurchaseItem,"
+            "DefaultWarehouse,"
+            "ManageSerialNumbers,"
+            "ManageBatchNumbers,"
+            "Valid"
+            f"&$filter=UpdateDate gt '{update_date}' or (UpdateDate eq '{update_date}' and UpdateTime ge '{update_time}')"
+        )
+        async for page in SAPApiClient.stream_data(query, config):
             yield page
 
     # =========================
@@ -420,8 +489,6 @@ class SAPApiClient:
         bpl_id: int,
         config: dict
     ):
-        base_url = config["base_url"]
-
         endpoint = (
             f"sml.svc/"
             f"IK_CUSTOMER_BALANCEDUEParameters("
@@ -430,44 +497,10 @@ class SAPApiClient:
             f")/IK_CUSTOMER_BALANCEDUE"
         )
 
-        all_data = []
-
-        cookies = await SAPApiClient.login(config)
-
-        while endpoint:
-            url = f"{base_url}/{endpoint}"
-
-            r = await SAPApiClient.client.get(
-                url,
-                cookies=cookies
-            )
-
-            if r.status_code == 500:
-                await delete_session(
-                    config["user_id"],
-                    config["schema_id"]
-                )
-
-                cookies = await SAPApiClient.login(config)
-                continue
-
-            r.raise_for_status()
-
-            data = r.json()
-            all_data.extend(data.get("value", []))
-
-            next_link = data.get("@odata.nextLink")
-
-            if next_link:
-                endpoint = (
-                    next_link
-                    if next_link.startswith("sml.svc")
-                    else f"sml.svc/{next_link}"
-                )
-            else:
-                endpoint = None
-
-        return all_data
+        return await SAPApiClient.get_all_data(
+            endpoint,
+            config
+        )
 
     # =========================
     # VENDOR APIs
@@ -478,8 +511,6 @@ class SAPApiClient:
         bpl_id: int,
         config: dict
     ):
-        base_url = config["base_url"]
-
         endpoint = (
             f"sml.svc/"
             f"IK_VENDOR_BALANCEDUEParameters("
@@ -488,45 +519,71 @@ class SAPApiClient:
             f")/IK_VENDOR_BALANCEDUE"
         )
 
-        all_data = []
+        return await SAPApiClient.get_all_data(
+            endpoint,
+            config
+        )
 
-        cookies = await SAPApiClient.login(config)
+    # =========================================================================
+    # IK_OG_CUSTOMER_BDUE & IK_IN_VENDOR_BALANCEDUE APIs
+    # =========================================================================
+    @staticmethod
+    async def get_og_customer_bdue(
+        customer_code: str,
+        bpl_id: int,
+        config: dict
+    ):
+        endpoint = (
+            f"sml.svc/"
+            f"IK_OG_CUSTOMER_BDUEParameters("
+            f"P_CUSTOMERCODE='{customer_code}',"
+            f"P_BPLID={bpl_id}"
+            f")/IK_OG_CUSTOMER_BDUE"
+        )
 
-        while endpoint:
+        return await SAPApiClient.get_all_data(
+            endpoint,
+            config
+        )
 
-            url = f"{base_url}/{endpoint}"
+    @staticmethod
+    async def get_in_vendor_balancedue(
+        vendor_code: str,
+        bpl_id: int,
+        config: dict
+    ):
+        endpoint = (
+            f"sml.svc/"
+            f"IK_IN_VENDOR_BALANCEDUEParameters("
+            f"P_VENDORCODE='{vendor_code}',"
+            f"P_BPLID={bpl_id}"
+            f")/IK_IN_VENDOR_BALANCEDUE"
+        )
 
-            r = await SAPApiClient.client.get(
-                url,
-                cookies=cookies
-            )
+        return await SAPApiClient.get_all_data(
+            endpoint,
+            config
+        )
 
-            if r.status_code == 401:
-                await delete_session(
-                    config["user_id"],
-                    config["schema_id"]
-                )
+    @staticmethod
+    async def get_line_info_je(
+        trans_id: int,
+        customer_code: str,
+        config: dict
+    ):
+        clean_customer_code = str(customer_code).strip().strip("'").strip('"')
+        endpoint = (
+            f"sml.svc/"
+            f"IK_GETLINEINFO_JEParameters("
+            f"P_TransID={trans_id},"
+            f"P_CUSTOMERCODE='{clean_customer_code}'"
+            f")/IK_GETLINEINFO_JE"
+        )
 
-                cookies = await SAPApiClient.login(config)
-                continue
-
-            r.raise_for_status()
-
-            data = r.json()
-            all_data.extend(data.get("value", []))
-
-            next_link = data.get("@odata.nextLink")
-
-            if next_link:
-                endpoint = (
-                    next_link
-                    if next_link.startswith("sml.svc")
-                    else f"sml.svc/{next_link}"
-                )
-            else:
-                endpoint = None
-
-        return all_data
+        return await SAPApiClient.get_all_data(
+            endpoint,
+            config
+        )
 
     # =========================
     # DASHBOARD APIs

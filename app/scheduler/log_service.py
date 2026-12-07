@@ -84,13 +84,15 @@ class LogService:
     async def get_success_logs(
         self,
         schema: str,
-        limit: int = 50,
-        offset: int = 0,
+        page: int = 1,
+        per_page: int = 20,
         type: str = None
     ):
         try:
+            offset = (page - 1) * per_page
+
             query = f"""
-                SELECT 
+                SELECT
                     success_id,
                     executed_at,
                     type,
@@ -113,11 +115,47 @@ class LogService:
                 LIMIT ${param_index} OFFSET ${param_index + 1}
             """
 
-            params.extend([limit, offset])
+            params.extend([per_page, offset])
 
-            rows = await self.conn.fetch(query, *params)
+            # Total records
+            count_query = f'''
+                SELECT COUNT(*)
+                FROM "{schema}".ik_success
+            '''
 
-            return success_response([dict(r) for r in rows])
+            count_params = []
+
+            if type:
+                count_query += " WHERE type = $1"
+                count_params.append(type)
+
+            total_records = await self.conn.fetchval(
+                count_query,
+                *count_params
+            )
+
+            total_pages = (
+                (total_records + per_page - 1) // per_page
+                if total_records > 0 else 1
+            )
+
+            rows = await self.conn.fetch(
+                query,
+                *params
+            )
+
+            return {
+                "status": "success",
+                "message": "Success logs fetched successfully",
+                "meta": {
+                    "page": page,
+                    "per_page": per_page,
+                    "total_records": total_records,
+                    "total_pages": total_pages
+                },
+                "count": len(rows),
+                "data": [dict(r) for r in rows]
+            }
 
         except Exception as e:
             logger.exception("Scheduler jobs failed")
@@ -132,13 +170,15 @@ class LogService:
     async def get_error_logs(
         self,
         schema: str,
-        limit: int = 50,
-        offset: int = 0,
+        page: int = 1,
+        per_page: int = 20,
         type: str = None
     ):
         try:
+            offset = (page - 1) * per_page
+
             query = f"""
-                SELECT 
+                SELECT
                     error_id,
                     executed_at,
                     type,
@@ -161,11 +201,47 @@ class LogService:
                 LIMIT ${param_index} OFFSET ${param_index + 1}
             """
 
-            params.extend([limit, offset])
+            params.extend([per_page, offset])
 
-            rows = await self.conn.fetch(query, *params)
+            # Total records
+            count_query = f'''
+                SELECT COUNT(*)
+                FROM "{schema}".ik_error
+            '''
 
-            return success_response([dict(r) for r in rows])
+            count_params = []
+
+            if type:
+                count_query += " WHERE type = $1"
+                count_params.append(type)
+
+            total_records = await self.conn.fetchval(
+                count_query,
+                *count_params
+            )
+
+            total_pages = (
+                (total_records + per_page - 1) // per_page
+                if total_records > 0 else 1
+            )
+
+            rows = await self.conn.fetch(
+                query,
+                *params
+            )
+
+            return {
+                "status": "success",
+                "message": "Error logs fetched successfully",
+                "meta": {
+                    "page": page,
+                    "per_page": per_page,
+                    "total_records": total_records,
+                    "total_pages": total_pages
+                },
+                "count": len(rows),
+                "data": [dict(r) for r in rows]
+            }
 
         except Exception as e:
             logger.exception("Scheduler jobs failed")
@@ -293,3 +369,93 @@ class LogService:
 
         except Exception as e:
             raise HTTPException(400, f"Failed to fetch scheduler jobs: {str(e)}")
+
+    async def get_my_error_logs(
+        self,
+        schema: str,
+        created_by: str,
+        limit: int = 50,
+        offset: int = 0,
+        type: str = None
+    ):
+        try:
+            query = f"""
+                SELECT
+                    error_id,
+                    executed_at,
+                    type,
+                    error_desc,
+                    created_by,
+                    json
+                FROM "{schema}".ik_error
+                WHERE created_by = $1
+            """
+
+            params = [created_by]
+            idx = 2
+
+            if type:
+                query += f" AND type = ${idx}"
+                params.append(type)
+                idx += 1
+
+            query += f"""
+                ORDER BY executed_at DESC
+                LIMIT ${idx}
+                OFFSET ${idx + 1}
+            """
+
+            params.extend([limit, offset])
+
+            rows = await self.conn.fetch(query, *params)
+
+            return success_response([dict(r) for r in rows])
+
+        except Exception as e:
+            logger.exception("Failed to fetch user error logs")
+            raise HTTPException(500, str(e))
+
+    async def get_my_success_logs(
+        self,
+        schema: str,
+        created_by: str,
+        limit: int = 50,
+        offset: int = 0,
+        type: str = None
+    ):
+        try:
+            query = f"""
+                SELECT
+                    success_id,
+                    executed_at,
+                    type,
+                    success_desc,
+                    created_by,
+                    json
+                FROM "{schema}".ik_success
+                WHERE created_by = $1
+            """
+
+            params = [created_by]
+            idx = 2
+
+            if type:
+                query += f" AND type = ${idx}"
+                params.append(type)
+                idx += 1
+
+            query += f"""
+                ORDER BY executed_at DESC
+                LIMIT ${idx}
+                OFFSET ${idx + 1}
+            """
+
+            params.extend([limit, offset])
+
+            rows = await self.conn.fetch(query, *params)
+
+            return success_response([dict(r) for r in rows])
+
+        except Exception as e:
+            logger.exception("Failed to fetch user success logs")
+            raise HTTPException(500, str(e))

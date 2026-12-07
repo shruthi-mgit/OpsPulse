@@ -100,6 +100,12 @@ async def create_tenant_schema(conn, tenant_schema: str):
         "{tenant_schema}".ik_inventory_transfer_bin_seq
         START 1;
     ''')
+
+    await conn.execute(f'''
+        CREATE SEQUENCE IF NOT EXISTS
+        "{tenant_schema}".ik_accesslog_seq
+        START 1;
+    ''')
     # ------------------------------------------------------
     # TENANT USERS
     # ------------------------------------------------------
@@ -125,6 +131,12 @@ async def create_tenant_schema(conn, tenant_schema: str):
             branch JSONB,
             branch_id JSONB,
 
+            warehouse JSONB,
+            warehouse_code JSONB,
+
+            item_group JSONB,
+            item_group_code JSONB,
+
             is_password_changed BOOLEAN DEFAULT FALSE,
 
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -134,6 +146,14 @@ async def create_tenant_schema(conn, tenant_schema: str):
             updated_by VARCHAR(255)
 
         );
+    ''')
+
+    await conn.execute(f'''
+        ALTER TABLE "{tenant_schema}".ik_users
+        ADD COLUMN IF NOT EXISTS warehouse JSONB,
+        ADD COLUMN IF NOT EXISTS warehouse_code JSONB,
+        ADD COLUMN IF NOT EXISTS item_group JSONB,
+        ADD COLUMN IF NOT EXISTS item_group_code JSONB;
     ''')
         
     # ------------------------------------------------------
@@ -405,9 +425,9 @@ async def create_tenant_schema(conn, tenant_schema: str):
     await conn.execute(f'''
         CREATE TABLE IF NOT EXISTS "{tenant_schema}".ik_item (
 
-            item_code VARCHAR(50) PRIMARY KEY,
+            item_code VARCHAR(100) PRIMARY KEY,
 
-            item_name VARCHAR(100) NOT NULL,
+            item_name VARCHAR(250) NOT NULL,
 
             item_group_code VARCHAR(20),
 
@@ -444,6 +464,42 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
         );
     ''')
+
+    # ------------------------------------------------------
+    # ITEM GROUP TABLE
+    # ------------------------------------------------------
+    await conn.execute(f'''
+        CREATE TABLE IF NOT EXISTS "{tenant_schema}".ik_item_group (
+
+            item_group_code VARCHAR(50) PRIMARY KEY,
+
+            item_group_name VARCHAR(100),
+
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+
+            created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+            created_by VARCHAR(25) NOT NULL,
+
+            updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+            updated_by VARCHAR(25) NOT NULL,
+
+            schema_id VARCHAR(25) NOT NULL,
+
+            CONSTRAINT fk_item_group_created_by
+                FOREIGN KEY (created_by)
+                REFERENCES "{tenant_schema}".ik_users(user_id),
+
+            CONSTRAINT fk_item_group_updated_by
+                FOREIGN KEY (updated_by)
+                REFERENCES "{tenant_schema}".ik_users(user_id),
+
+            CONSTRAINT fk_item_group_schema
+                FOREIGN KEY (schema_id)
+                REFERENCES ik_opspulse_b1.ik_config(schema_id)
+
+        );
+    ''')
+
     await conn.execute(f'''
         CREATE TABLE IF NOT EXISTS "{tenant_schema}".ik_bin (
 
@@ -1639,3 +1695,73 @@ async def create_tenant_schema(conn, tenant_schema: str):
 
         );
     ''')
+
+        # ------------------------------------------------------
+    # ACCESS LOG SEQUENCE
+    # ------------------------------------------------------
+    
+    # ------------------------------------------------------
+    # ACCESS LOG TABLE
+    # ------------------------------------------------------
+    await conn.execute(f'''
+        CREATE TABLE IF NOT EXISTS "{tenant_schema}".ik_accesslog (
+
+            log_id VARCHAR(25) PRIMARY KEY,
+
+            user_id VARCHAR(255) NOT NULL,
+
+            role VARCHAR(255) NOT NULL,
+
+            login_date DATE,
+
+            login_time TIME,
+
+            logout_date DATE,
+
+            logout_time TIME,
+
+            CONSTRAINT fk_accesslog_user
+                FOREIGN KEY (user_id)
+                REFERENCES "{tenant_schema}".ik_users(user_id)
+
+        );
+    ''')
+
+
+# ==========================================================
+# AUTOMATIC MIGRATION FOR EXISTING TENANT SCHEMAS
+# ==========================================================
+
+async def migrate_existing_tenant_schemas(conn):
+    """
+    Ensure all existing tenant schemas have all current tables, sequences, and columns.
+    Runs safely on application startup (CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS).
+    """
+    try:
+        tenant_rows = await conn.fetch(
+            """
+            SELECT DISTINCT schema_id
+            FROM ik_opspulse_b1.ik_config
+            WHERE schema_id IS NOT NULL
+            """
+        )
+
+        for row in tenant_rows:
+            schema_id = row["schema_id"]
+            if not schema_id:
+                continue
+
+            # Ensure all schema tables & sequences exist (idempotent IF NOT EXISTS)
+            await create_tenant_schema(conn, schema_id)
+
+            await conn.execute(f'''
+                ALTER TABLE "{schema_id}".ik_users
+                ADD COLUMN IF NOT EXISTS warehouse JSONB DEFAULT '[]'::jsonb,
+                ADD COLUMN IF NOT EXISTS warehouse_code JSONB DEFAULT '[]'::jsonb,
+                ADD COLUMN IF NOT EXISTS item_group JSONB DEFAULT '[]'::jsonb,
+                ADD COLUMN IF NOT EXISTS item_group_code JSONB DEFAULT '[]'::jsonb;
+            ''')
+
+        logger.info("Existing tenant schemas verified/migrated for all tables & columns")
+    except Exception as e:
+        logger.warning(f"Tenant schema migration check failed or skipped: {e}")

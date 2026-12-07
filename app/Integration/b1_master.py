@@ -335,6 +335,71 @@ class SapMasterService:
         )
 
     # ===============================
+    # ITEM GROUP
+    # ===============================
+    @staticmethod
+    async def save_item_group(
+        conn,
+        tenant_schema: str,
+        data: dict,
+        schema_id: str,
+        user_id: str
+    ):
+
+        try:
+            item_group_code = str(data.get("Number") or "").strip()
+            item_group_name = data.get("GroupName")
+
+            if not item_group_code:
+                raise ValueError("item_group_code required")
+
+            if not item_group_name:
+                item_group_name = ""
+
+            await conn.execute(
+                f"""
+                INSERT INTO "{tenant_schema}".ik_item_group
+                (
+                    item_group_code,
+                    item_group_name,
+                    is_active,
+                    created_at,
+                    created_by,
+                    updated_at,
+                    updated_by,
+                    schema_id
+                )
+                VALUES
+                (
+                    $1,$2,TRUE,
+                    CURRENT_TIMESTAMP,
+                    $3,
+                    CURRENT_TIMESTAMP,
+                    $4,
+                    $5
+                )
+
+                ON CONFLICT (item_group_code)
+                DO UPDATE SET
+                    item_group_name = EXCLUDED.item_group_name,
+                    is_active = TRUE,
+                    updated_at = CURRENT_TIMESTAMP,
+                    updated_by = EXCLUDED.updated_by
+                """,
+                item_group_code,
+                item_group_name,
+                user_id,
+                user_id,
+                schema_id
+            )
+
+        except Exception as e:
+            logger.exception(
+                f"Item Group Sync Failed : {str(e)}"
+            )
+            raise
+
+    # ===============================
     # ITEM
     # ===============================
     
@@ -564,6 +629,26 @@ class SapMasterService:
             WHERE valid = 'Y'
 
             ORDER BY item_name
+        """
+
+        return await conn.fetch(query)
+
+    # ===============================
+    # GET ITEM GROUPS
+    # ===============================
+    @staticmethod
+    async def get_item_groups(conn, tenant_schema: str):
+
+        query = f"""
+            SELECT
+                item_group_code,
+                item_group_name,
+                is_active,
+                created_at,
+                updated_at
+            FROM "{tenant_schema}".ik_item_group
+            WHERE is_active = TRUE
+            ORDER BY item_group_name
         """
 
         return await conn.fetch(query)

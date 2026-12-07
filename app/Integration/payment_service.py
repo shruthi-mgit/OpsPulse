@@ -8,6 +8,8 @@ from datetime import date
 from app.scheduler.log_service import LogService
 from fastapi.responses import JSONResponse
 import traceback
+import math
+from typing import Optional
 logger = logging.getLogger("sap-payment-service")
 
 import json
@@ -560,15 +562,171 @@ class SapPaymentService:
 
             return success_response(formatted)
 
-        except Exception:
+        except Exception as e:
             logger.exception("Error fetching vendor invoices")
             raise HTTPException(
                 status_code=400,
                 detail={
                     "status": "error",
-                    "message": "Failed to fetch vendor data"
+                    "message": f"Failed to fetch vendor data: {str(e)}"
                 }
             )
+
+    # =========================================================================
+    # IK_OG_CUSTOMER_BDUE (OUTGOING CUSTOMER BALANCE DUE)
+    # =========================================================================
+    @staticmethod
+    async def get_og_customer_bdue(
+        customer_code: str,
+        bpl_id: int,
+        request,
+        db_pool
+    ):
+        try:
+            from app.config.config_service import get_sap_config_by_schema
+
+            async with db_pool.acquire() as conn:
+                tenant_schema = getattr(request.state, "schema")
+
+                config = await get_sap_config_by_schema(
+                    conn,
+                    tenant_schema
+                )
+
+            data = await SAPApiClient.get_og_customer_bdue(
+                customer_code=customer_code,
+                bpl_id=bpl_id,
+                config=config
+            )
+
+            formatted = [
+                {
+                    "doc_entry": i.get("DocEntry"),
+                    "doc_num": i.get("DocNum"),
+                    "document_type": i.get("DocumentType"),
+                    "customer_code": i.get("CustomerCode"),
+                    "customer_name": i.get("CustomerName"),
+                    "balance_due": i.get("BalancDue_LC"),
+                    "overdue_days": i.get("OverdueDays"),
+                    "trans_type": i.get("TransType")
+                }
+                for i in (data or [])
+            ]
+
+            return success_response(formatted)
+
+        except Exception as e:
+            logger.exception("Error fetching IK_OG_CUSTOMER_BDUE data")
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "status": "error",
+                    "message": f"Failed to fetch customer balance due: {str(e)}"
+                }
+            )
+
+    # =========================================================================
+    # IK_IN_VENDOR_BALANCEDUE (INCOMING VENDOR BALANCE DUE)
+    # =========================================================================
+    @staticmethod
+    async def get_in_vendor_balancedue(
+        vendor_code: str,
+        bpl_id: int,
+        request,
+        db_pool
+    ):
+        try:
+            from app.config.config_service import get_sap_config_by_schema
+
+            async with db_pool.acquire() as conn:
+                tenant_schema = getattr(request.state, "schema")
+
+                config = await get_sap_config_by_schema(
+                    conn,
+                    tenant_schema
+                )
+
+            data = await SAPApiClient.get_in_vendor_balancedue(
+                vendor_code=vendor_code,
+                bpl_id=bpl_id,
+                config=config
+            )
+
+            formatted = [
+                {
+                    "doc_entry": i.get("DocEntry"),
+                    "doc_num": i.get("DocNum"),
+                    "document_type": i.get("DocumentType"),
+                    "vendor_code": i.get("VendorCode"),
+                    "vendor_name": i.get("VendorName"),
+                    "balance_due": i.get("BalancDue_LC"),
+                    "overdue_days": i.get("OverdueDays"),
+                    "trans_type": i.get("TransType")
+                }
+                for i in (data or [])
+            ]
+
+            return success_response(formatted)
+
+        except Exception as e:
+            logger.exception("Error fetching IK_IN_VENDOR_BALANCEDUE data")
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "status": "error",
+                    "message": f"Failed to fetch vendor balance due: {str(e)}"
+                }
+            )
+
+    # =========================================================================
+    # IK_GETLINEINFO_JE (JOURNAL ENTRY LINE INFO)
+    # =========================================================================
+    @staticmethod
+    async def get_line_info_je(
+        trans_id: int,
+        customer_code: str,
+        request,
+        db_pool
+    ):
+        try:
+            from app.config.config_service import get_sap_config_by_schema
+
+            async with db_pool.acquire() as conn:
+                tenant_schema = getattr(request.state, "schema", None)
+                if not tenant_schema and hasattr(request, "state") and hasattr(request.state, "user") and request.state.user:
+                    tenant_schema = request.state.user.get("company_schema")
+
+                config = await get_sap_config_by_schema(
+                    conn,
+                    tenant_schema
+                )
+
+            data = await SAPApiClient.get_line_info_je(
+                trans_id=trans_id,
+                customer_code=customer_code,
+                config=config
+            )
+
+            formatted = [
+                {
+                    "line_id": i.get("Line_ID"),
+                    "id": i.get("id__")
+                }
+                for i in (data or [])
+            ]
+
+            return success_response(formatted)
+
+        except Exception as e:
+            logger.exception("Error fetching IK_GETLINEINFO_JE data")
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "status": "error",
+                    "message": f"Failed to fetch journal entry line info: {str(e)}"
+                }
+            )
+
     # =========================
     # BRANCHES
     # =========================
@@ -579,7 +737,34 @@ class SapPaymentService:
         search: str = ""
     ):
         try:
+            # 1. Query local database table first
+            local_branches = await conn.fetch(
+                f"""
+                SELECT branch_id, branch_name
+                FROM "{tenant_schema}".ik_branch
+                WHERE is_active = TRUE
+                AND ($1 = '' OR branch_name ILIKE $2)
+                ORDER BY branch_name
+                """,
+                search,
+                f"%{search}%"
+            )
 
+            if local_branches:
+                data = [
+                    {
+                        "branch_id": str(row["branch_id"]),
+                        "branch_name": row["branch_name"]
+                    }
+                    for row in local_branches
+                ]
+                return success_response(data)
+
+        except Exception as e:
+            logger.warning(f"Error querying local ik_branch for {tenant_schema}: {e}")
+
+        try:
+            # 2. Fallback to SAP Service Layer if not found in local table
             config = await get_sap_config_by_schema(
                 conn,
                 tenant_schema
@@ -607,13 +792,13 @@ class SapPaymentService:
             return success_response(data)
 
         except Exception:
-            logger.exception("Error fetching branches")
+            logger.exception("Error fetching branches from SAP and local table")
 
             raise HTTPException(
                 status_code=400,
                 detail={
                     "status": "error",
-                    "message": "Failed to fetch branches"
+                    "message": "Failed to fetch branches. SAP server is unreachable and no branches found in local database."
                 }
             )
 
@@ -679,7 +864,10 @@ class SapPaymentService:
                 # -------------------------
                 if payment_type_ui == "Customer":
 
-                    if not data.get("customer_id"):
+                    card_code = data.get("customer_id") or data.get("CardCode")
+                    card_name = data.get("customer_name") or data.get("CardName")
+
+                    if not card_code:
                         raise HTTPException(400, "Customer required")
 
                     if not is_on_account and not invoices:
@@ -688,7 +876,24 @@ class SapPaymentService:
                     if "accounts" in data:
                         raise HTTPException(400, "Accounts not allowed for Customer")
 
+                elif payment_type_ui in ["Vendor", "Supplier"]:
+
+                    card_code = data.get("vendor_id") or data.get("customer_id") or data.get("CardCode")
+                    card_name = data.get("vendor_name") or data.get("customer_name") or data.get("CardName")
+
+                    if not card_code:
+                        raise HTTPException(400, "Vendor required")
+
+                    if not is_on_account and not invoices:
+                        raise HTTPException(400, "Invoices required")
+
+                    if "accounts" in data:
+                        raise HTTPException(400, "Accounts not allowed for Vendor")
+
                 elif payment_type_ui == "Account":
+
+                    card_code = None
+                    card_name = None
 
                     if not accounts:
                         raise HTTPException(400, "Accounts required")
@@ -729,7 +934,7 @@ class SapPaymentService:
                     payment_total += sum(float(c.get("CheckSum", 0)) for c in payments["checks"])
                 
 
-                if payment_type_ui == "Customer":
+                if payment_type_ui in ["Customer", "Vendor", "Supplier"]:
 
                     if is_on_account:
                         expected_total = payment_total
@@ -802,8 +1007,8 @@ class SapPaymentService:
                 ''',
                     payment_id,
                     payment_date,
-                    data.get("customer_id") if payment_type_ui == "Customer" else None,
-                    data.get("customer_name") if payment_type_ui == "Customer" else None,
+                    card_code if payment_type_ui in ["Customer", "Vendor", "Supplier"] else None,
+                    card_name if payment_type_ui in ["Customer", "Vendor", "Supplier"] else None,
                     payment_type_ui,
                     final_remarks,
                     journal_remarks,
@@ -821,7 +1026,7 @@ class SapPaymentService:
                 # -------------------------
                 # INSERT INVOICES
                 # -------------------------
-                if payment_type_ui == "Customer":
+                if payment_type_ui in ["Customer", "Vendor", "Supplier"]:
                     for inv in invoices:
 
                         line_id = str(await generate_id(
@@ -834,11 +1039,11 @@ class SapPaymentService:
                         ''',
                             line_id,
                             payment_id,
-                            inv.get("doc_type"),
+                            inv.get("doc_type") or inv.get("document_type") or inv.get("InvoiceType"),
                             str(inv.get("doc_entry")),
                             str(inv.get("doc_num")) if inv.get("doc_num") is not None else None,
                             inv.get("balance_due"),
-                            inv.get("total_amount"),
+                            inv.get("total_amount") or inv.get("sum_applied"),
                             inv.get("overdue_days"),
                             tenant_schema
                         )
@@ -869,14 +1074,16 @@ class SapPaymentService:
                 # -------------------------
                 # BUILD SAP PAYLOAD
                 # -------------------------
-                if payment_type_ui == "Customer":
+                if payment_type_ui in ["Customer", "Vendor", "Supplier"]:
+
+                    doc_type = "rSupplier" if payment_type_ui in ["Vendor", "Supplier"] else "rCustomer"
 
                     sap_payload = {
-                        "DocType": "rCustomer",
+                        "DocType": doc_type,
                         "DocDate": payment_date_str,
                         "TaxDate": payment_date_str,
                         "DueDate": payment_date_str,
-                        "CardCode": data["customer_id"],
+                        "CardCode": card_code,
                         "BPLID": int(branch_id),
                         "BPLName": branch_name,
                         "Remarks": final_remarks
@@ -890,16 +1097,40 @@ class SapPaymentService:
 
                     if not is_on_account:
 
-                        sap_payload["PaymentInvoices"] = [
-                            {
+                        payment_invoices = []
+                        for inv in invoices:
+                            inv_item = {
                                 "DocEntry": int(inv["doc_entry"]),
                                 "SumApplied": float(
                                     inv.get("sum_applied")
                                     or inv.get("total_amount", 0)
                                 )
                             }
-                            for inv in invoices
-                        ]
+                            inv_type = (
+                                inv.get("InvoiceType")
+                                or inv.get("doc_type")
+                                or inv.get("document_type")
+                                or inv.get("invoice_type")
+                            )
+                            if inv_type:
+                                inv_item["InvoiceType"] = inv_type
+
+                            # Incoming payment for Vendor type: add DocLine if provided by user (do not hardcode)
+                            doc_line = (
+                                inv.get("DocLine")
+                                if inv.get("DocLine") is not None
+                                else (
+                                    inv.get("doc_line")
+                                    if inv.get("doc_line") is not None
+                                    else inv.get("line_id")
+                                )
+                            )
+                            if doc_line is not None:
+                                inv_item["DocLine"] = int(doc_line)
+
+                            payment_invoices.append(inv_item)
+
+                        sap_payload["PaymentInvoices"] = payment_invoices
                 else:
                     sap_payload = {
                         "DocType": "rAccount",
@@ -1191,12 +1422,21 @@ class SapPaymentService:
                 # -------------------------
                 # VALIDATION
                 # -------------------------
-                if payment_type not in ["Vendor", "Account"]:
+                if payment_type in ["Customer", "customer"]:
+                    payment_type = "Customer"
+                elif payment_type in ["Vendor", "vendor", "Supplier", "supplier"]:
+                    payment_type = "Vendor"
+                elif payment_type in ["Account", "account"]:
+                    payment_type = "Account"
+                else:
                     raise HTTPException(400, "Invalid payment type")
 
                 if payment_type == "Vendor":
 
-                    if not data.get("vendor_id"):
+                    card_code = data.get("vendor_id") or data.get("CardCode") or data.get("customer_id")
+                    card_name = data.get("vendor_name") or data.get("CardName") or data.get("customer_name")
+
+                    if not card_code:
                         raise HTTPException(400, "Vendor required")
 
                     if not is_on_account and not invoices:
@@ -1205,13 +1445,39 @@ class SapPaymentService:
                             "Invoices required"
                         )
 
-                if payment_type == "Account":
+                    if "accounts" in data:
+                        raise HTTPException(400, "Accounts not allowed for Vendor")
+
+                elif payment_type == "Customer":
+
+                    card_code = data.get("customer_id") or data.get("CardCode") or data.get("vendor_id")
+                    card_name = data.get("customer_name") or data.get("CardName") or data.get("vendor_name")
+
+                    if not card_code:
+                        raise HTTPException(400, "Customer required")
+
+                    if not is_on_account and not invoices:
+                        raise HTTPException(
+                            400,
+                            "Invoices required"
+                        )
+
+                    if "accounts" in data:
+                        raise HTTPException(400, "Accounts not allowed for Customer")
+
+                elif payment_type == "Account":
+
+                    card_code = None
+                    card_name = None
 
                     if not accounts:
                         raise HTTPException(
                             400,
                             "Accounts required for account payment"
                         )
+
+                    if "invoices" in data:
+                        raise HTTPException(400, "Invoices not allowed for Account")
 
                 branch_id = data.get("branch_id")
                 branch_name = data.get("branch_name")
@@ -1262,7 +1528,7 @@ class SapPaymentService:
                 # -------------------------
                 payment_onaccount = None
 
-                if payment_type == "Vendor":
+                if payment_type in ["Vendor", "Customer"]:
 
                     if is_on_account:
 
@@ -1331,8 +1597,8 @@ class SapPaymentService:
                     )
                 ''',
                     payment_id,
-                    data.get("vendor_id") if payment_type == "Vendor" else None,
-                    data.get("vendor_name") if payment_type == "Vendor" else None,
+                    card_code if payment_type in ["Vendor", "Customer"] else None,
+                    card_name if payment_type in ["Vendor", "Customer"] else None,
                     payment_type,
                     data.get("remarks"),
                     journal_remarks,
@@ -1351,7 +1617,7 @@ class SapPaymentService:
                 # INSERT INVOICE LINES
                 # -------------------------
                 if (
-                    payment_type == "Vendor"
+                    payment_type in ["Vendor", "Customer"]
                     and not is_on_account
                     and invoices
                 ):
@@ -1370,11 +1636,11 @@ class SapPaymentService:
                         ''',
                             line_id,
                             payment_id,
-                            inv.get("doc_type"),
+                            inv.get("doc_type") or inv.get("document_type") or inv.get("InvoiceType"),
                             str(inv.get("doc_entry")),
                             inv.get("doc_num"),
                             inv.get("balance_due"),
-                            inv.get("total_amount"),
+                            inv.get("total_amount") or inv.get("sum_applied"),
                             inv.get("overdue_days"),
                             tenant_schema
                         )
@@ -1409,10 +1675,15 @@ class SapPaymentService:
                 # -------------------------
                 payment_date = data.get("payment_date")
 
-                
+                if payment_type == "Customer":
+                    doc_type = "rCustomer"
+                elif payment_type == "Vendor":
+                    doc_type = "rSupplier"
+                else:
+                    doc_type = "rAccount"
 
                 sap_payload = {
-                    "DocType": "rSupplier" if payment_type == "Vendor" else "rAccount",
+                    "DocType": doc_type,
                     "DocDate": payment_date,
                     "TaxDate": payment_date,
                     "DueDate": payment_date,
@@ -1426,9 +1697,10 @@ class SapPaymentService:
                 if journal_remarks:
                     sap_payload["JournalRemarks"] = journal_remarks
 
-
-                if payment_type == "Vendor":
-                    sap_payload["CardCode"] = data.get("vendor_id")
+                if payment_type in ["Vendor", "Customer"]:
+                    sap_payload["CardCode"] = card_code
+                    if card_name:
+                        sap_payload["CardName"] = card_name
 
                 # -------------------------
                 # INSERT PAYMENT MEANS (OUTGOING)
@@ -1610,30 +1882,68 @@ class SapPaymentService:
                 # -------------------------
                 # SAP INVOICES (ONLY IF EXISTS)
                 # -------------------------
-                if payment_type == "Vendor" and invoices:
-                    sap_payload["PaymentInvoices"] = [
-                        {
+                if payment_type in ["Vendor", "Customer"] and invoices:
+                    invoice_type_map = {
+                        "A/R Invoice": "it_Invoice",
+                        "Invoice": "it_Invoice",
+                        "A/R Credit Memo": "it_CredItnote",
+                        "Credit Memo": "it_CredItnote",
+                        "AR Down Payment": "it_DownPayment",
+                        "Down Payment": "it_DownPayment",
+                        "A/P Invoice": "it_PurchaseInvoice",
+                        "A/P Credit Memo": "it_PurchaseCreditMemo",
+                        "AP Down Payment": "it_PurchaseDownPayment",
+                        "Purchase Invoice": "it_PurchaseInvoice",
+                        "Purchase Credit Memo": "it_PurchaseCreditMemo",
+                        "Journal Entry": "it_JournalEntry",
+                        "JournalEntry": "it_JournalEntry",
+                    }
+                    payment_invoices = []
+                    for inv in invoices:
+                        inv_type = (
+                            inv.get("InvoiceType")
+                            if inv.get("InvoiceType")
+                            else (
+                                inv.get("doc_type")
+                                if str(inv.get("doc_type", "")).startswith("it_")
+                                else invoice_type_map.get(
+                                    str(inv.get("doc_type") or inv.get("invoice_type") or inv.get("document_type") or "").strip(),
+                                    inv.get("doc_type") or inv.get("invoice_type") or inv.get("document_type") or ""
+                                )
+                            )
+                        )
+                        inv_item = {
                             "DocEntry": int(inv["doc_entry"]),
                             "SumApplied": float(
                                 inv.get("sum_applied")
                                 or inv.get("total_amount", 0)
                             ),
-                            "InvoiceType": (
-                                inv.get("InvoiceType")
-                                or inv.get("doc_type")
-                                or inv.get("invoice_type")
-                                or ""
-                            )
+                            "InvoiceType": inv_type
                         }
-                        for inv in invoices
-                    ]
+
+                        # Outgoing payment: add DocLine if provided by user (no hardcoding, preserves 0)
+                        doc_line = (
+                            inv.get("DocLine")
+                            if inv.get("DocLine") is not None
+                            else (
+                                inv.get("doc_line")
+                                if inv.get("doc_line") is not None
+                                else inv.get("line_id")
+                            )
+                        )
+                        if doc_line is not None:
+                            inv_item["DocLine"] = int(doc_line)
+
+                        payment_invoices.append(inv_item)
+
+                    sap_payload["PaymentInvoices"] = payment_invoices
 
                 # -------------------------
                 # CALL SAP
                 # -------------------------
                 tenant_schema = getattr(request.state, "schema")
 
-                if payment_type == "Vendor" and is_on_account:
+                if payment_type in ["Vendor", "Customer"] and is_on_account:
 
                     sap_payload["ControlAccount"] = control_account_id
 
@@ -2216,27 +2526,92 @@ class SapPaymentService:
 
         async with db_pool.acquire() as conn:
 
-            from app.config.config_service import get_sap_config_by_schema
+            # 1. Try local database table first
+            try:
+                rows = await conn.fetch(
+                    f"""
+                    SELECT
+                        account_id AS "Code",
+                        account_name AS "Name",
+                        is_active AS "ActiveAccount",
+                        balance AS "Balance",
+                        is_control_act AS "LockManualTransaction"
+                    FROM "{tenant_schema}".ik_glaccount
+                    WHERE is_control_act = TRUE
+                    AND is_active = TRUE
+                    ORDER BY account_name
+                    """
+                )
+                if rows:
+                    return {
+                        "status": "success",
+                        "data": [dict(r) for r in rows]
+                    }
+            except Exception as e:
+                logger.warning(f"Could not fetch control accounts from local db: {e}")
 
-            config = await get_sap_config_by_schema(
-                conn,
-                tenant_schema
-            )
+            # 2. Fallback to SAP Service Layer
+            try:
+                from app.config.config_service import get_sap_config_by_schema
 
-            sap_res = await SAPApiClient.get_control_accounts(config)
+                config = await get_sap_config_by_schema(
+                    conn,
+                    tenant_schema
+                )
 
-            return {
-                "status": "success",
-                "data": sap_res
-            }
+                sap_res = await SAPApiClient.get_control_accounts(config)
+
+                return {
+                    "status": "success",
+                    "data": sap_res
+                }
+            except Exception as e:
+                logger.error(f"Error fetching control accounts from SAP: {e}")
+                return {
+                    "status": "success",
+                    "data": []
+                }
 
     @staticmethod
     async def get_gl_master(
         conn,
         tenant_schema: str
     ):
+        # 1. Try local database table first
         try:
+            local_accounts = await conn.fetch(
+                f"""
+                SELECT
+                    account_id,
+                    account_name,
+                    is_active,
+                    balance,
+                    is_control_act
+                FROM "{tenant_schema}".ik_glaccount
+                WHERE is_active = TRUE
+                ORDER BY account_name
+                """
+            )
+            if local_accounts:
+                data = [
+                    {
+                        "account_code": str(r["account_id"]),
+                        "account_name": r["account_name"],
+                        "is_active": r["is_active"],
+                        "balance": float(r["balance"]) if r["balance"] is not None else 0.0,
+                        "is_control_account": r["is_control_act"]
+                    }
+                    for r in local_accounts
+                ]
+                return {
+                    "status": "success",
+                    "data": data
+                }
+        except Exception as e:
+            logger.warning(f"Error querying local ik_glaccount for {tenant_schema}: {e}")
 
+        # 2. Fallback to SAP Service Layer
+        try:
             config = await get_sap_config_by_schema(
                 conn,
                 tenant_schema
@@ -2263,7 +2638,7 @@ class SapPaymentService:
                 "data": data
             }
 
-        except Exception as e:
+        except Exception:
 
             logger.exception("Error fetching GL Master")
 
@@ -2561,6 +2936,33 @@ class SapPaymentService:
             or current_user.get("company_schema")
         )
 
+        # Ensure DocType is rSupplier if payment_type is Vendor
+        if payload.get("payment_type") in ["Vendor", "vendor", "Supplier", "supplier"]:
+            payload["DocType"] = "rSupplier"
+        elif payload.get("DocType") == "rSupplier":
+            pass
+        elif payload.get("payment_type") in ["Account", "account"] or payload.get("DocType") == "rAccount":
+            payload["DocType"] = "rAccount"
+        elif payload.get("payment_type") in ["Customer", "customer"] or not payload.get("DocType"):
+            payload["DocType"] = "rCustomer"
+
+        if "CardCode" not in payload and (payload.get("customer_id") or payload.get("vendor_id")):
+            payload["CardCode"] = payload.get("vendor_id") if payload.get("payment_type") in ["Vendor", "vendor", "Supplier", "supplier"] else (payload.get("customer_id") or payload.get("vendor_id"))
+        if "CardName" not in payload and (payload.get("customer_name") or payload.get("vendor_name")):
+            payload["CardName"] = payload.get("vendor_name") if payload.get("payment_type") in ["Vendor", "vendor", "Supplier", "supplier"] else (payload.get("customer_name") or payload.get("vendor_name"))
+
+        # Map user-sent doc_line / line_id to DocLine in PaymentInvoices without hardcoding
+        if "PaymentInvoices" in payload and isinstance(payload["PaymentInvoices"], list):
+            for inv in payload["PaymentInvoices"]:
+                if isinstance(inv, dict) and "DocLine" not in inv:
+                    doc_line = (
+                        inv.get("doc_line")
+                        if inv.get("doc_line") is not None
+                        else inv.get("line_id")
+                    )
+                    if doc_line is not None:
+                        inv["DocLine"] = int(doc_line)
+
         try:
             async with db_pool.acquire() as conn:
 
@@ -2804,10 +3206,13 @@ class SapPaymentService:
                     card_code = (
                         payload.get("CardCode")
                         or payload.get("customer_id")
+                        or payload.get("vendor_id")
                     )
 
-                    customer_name = ( payload.get("customer_name")
+                    customer_name = (
+                        payload.get("customer_name")
                         or payload.get("CardName")
+                        or payload.get("vendor_name")
                     )
 
                     branch_id = (
@@ -2824,11 +3229,13 @@ class SapPaymentService:
                         or (
                             "Account"
                             if payload.get("DocType") == "rAccount"
+                            else "Vendor"
+                            if payload.get("DocType") == "rSupplier"
                             else "Customer"
                         )
                     )
 
-                    if payment_type == "Customer":
+                    if payment_type in ["Customer", "Vendor", "Supplier"]:
                         customer_name_value = customer_name
                     else:
                         customer_name_value = None
@@ -3661,7 +4068,12 @@ class SapPaymentService:
             "A/R Credit Memo": "it_CredItnote",
             "Credit Memo": "it_CredItnote",
             "AR Down Payment": "it_DownPayment",
-            "Down Payment": "it_DownPayment"
+            "Down Payment": "it_DownPayment",
+            "A/P Invoice": "it_PurchaseInvoice",
+            "A/P Credit Memo": "it_PurchaseCreditMemo",
+            "AP Down Payment": "it_PurchaseDownPayment",
+            "Purchase Invoice": "it_PurchaseInvoice",
+            "Purchase Credit Memo": "it_PurchaseCreditMemo",
         }
 
         # ==========================================
@@ -3699,12 +4111,14 @@ class SapPaymentService:
             ]
 
         # ==========================================
-        # CUSTOMER PAYMENT
+        # CUSTOMER / VENDOR PAYMENT
         # ==========================================
         else:
 
+            doc_type = "rSupplier" if payment_type in ["Vendor", "Supplier"] else "rCustomer"
+
             payload = {
-                "DocType": "rCustomer",
+                "DocType": doc_type,
                 "DocDate": payment_date.strftime("%Y-%m-%d"),
                 "TaxDate": payment_date.strftime("%Y-%m-%d"),
                 "DueDate": payment_date.strftime("%Y-%m-%d"),
@@ -3726,7 +4140,7 @@ class SapPaymentService:
             }
 
             # ======================================
-            # CUSTOMER ON ACCOUNT
+            # CUSTOMER / VENDOR ON ACCOUNT
             # ======================================
             if is_on_account:
 
@@ -3739,9 +4153,11 @@ class SapPaymentService:
                     )
 
             # ======================================
-            # CUSTOMER INVOICE PAYMENT
+            # CUSTOMER / VENDOR INVOICE PAYMENT
             # ======================================
             else:
+
+                default_inv_type = "it_PurchaseInvoice" if payment_type in ["Vendor", "Supplier"] else "it_Invoice"
 
                 payload["PaymentInvoices"] = [
                     {
@@ -3756,7 +4172,7 @@ class SapPaymentService:
                             if str(row["doc_type"]).startswith("it_")
                             else invoice_type_map.get(
                                 str(row["doc_type"]).strip(),
-                                "it_Invoice"
+                                default_inv_type
                             )
                         )
                     }
@@ -3884,3 +4300,547 @@ class SapPaymentService:
                     "message": str(e)
                 }
             )
+
+    # @staticmethod
+    # async def get_payment_report(
+    #     request,
+    #     db_pool,
+    #     current_user,
+    #     payment_type: str = "All",
+    #     search: str = "",
+    #     status: str = "",
+    #     from_date: str = None,
+    #     to_date: str = None,
+    #     page: int = 1,
+    #     per_page: int = 20
+    # ):
+
+    #     tenant_schema = getattr(request.state, "schema")
+    #     user_id = current_user.get("user_id") or current_user.get("userId")
+
+    #     incoming = True
+    #     outgoing = True
+
+    #     if payment_type.lower() == "incoming":
+    #         outgoing = False
+    #     elif payment_type.lower() == "outgoing":
+    #         incoming = False
+
+    #     async with db_pool.acquire() as conn:
+
+    #         conditions = []
+    #         values = []
+
+    #         conditions.append(f"h.created_by = ${len(values)+1}")
+    #         values.append(str(user_id))
+
+    #         if status:
+    #             conditions.append(f"h.status = ${len(values)+1}")
+    #             values.append(status)
+
+    #         if from_date:
+    #             conditions.append(f"h.payment_date >= ${len(values)+1}")
+    #             values.append(from_date)
+
+    #         if to_date:
+    #             conditions.append(f"h.payment_date <= ${len(values)+1}")
+    #             values.append(to_date)
+
+    #         where_clause = " AND ".join(conditions)
+
+    #         queries = []
+
+    #         # -------------------- Incoming --------------------
+    #         if incoming:
+    #             incoming_query = f"""
+    #             SELECT
+    #                 h.payment_id,
+    #                 'Incoming' AS payment_type,
+    #                 h.payment_date,
+    #                 h.customer_id AS bp_code,
+    #                 h.customer_name AS bp_name,
+    #                 h.document_total,
+    #                 h.mode_of_payment,
+    #                 h.branch,
+    #                 h.status,
+    #                 h.sap_status,
+    #                 h.sap_docentry,
+    #                 h.sap_docnum,
+    #                 h.created_by,
+    #                 h.created_at,
+    #                 s.executed_at AS success_executed_at,
+    #                 s.success_desc,
+    #                 s.json AS sap_response,
+    #                 e.executed_at AS error_executed_at,
+    #                 e.error_desc
+    #             FROM "{tenant_schema}".ik_inc_payment_header h
+    #             LEFT JOIN "{tenant_schema}".ik_success s
+    #                 ON s.success_desc ILIKE '%' || h.payment_id || '%'
+    #                 AND s.type = 'IncomingPayment'
+    #             LEFT JOIN "{tenant_schema}".ik_error e
+    #                 ON e.error_desc ILIKE '%' || h.payment_id || '%'
+    #                 AND e.type = 'IncomingPayment'
+    #             WHERE {where_clause}
+    #             """
+
+    #             if search:
+    #                 incoming_query += f"""
+    #                 AND (
+    #                     h.payment_id ILIKE ${len(values)+1}
+    #                     OR h.customer_id ILIKE ${len(values)+1}
+    #                     OR h.customer_name ILIKE ${len(values)+1}
+    #                     OR CAST(h.sap_docnum AS TEXT) ILIKE ${len(values)+1}
+    #                 )
+    #                 """
+    #                 values.append(f"%{search}%")
+
+    #             queries.append(incoming_query)
+
+    #         # -------------------- Outgoing --------------------
+    #         if outgoing:
+    #             outgoing_query = f"""
+    #             SELECT
+    #                 h.payment_id,
+    #                 'Outgoing' AS payment_type,
+    #                 h.payment_date,
+    #                 h.vendor_id AS bp_code,
+    #                 h.vendor_name AS bp_name,
+    #                 h.document_total,
+    #                 NULL AS mode_of_payment,
+    #                 h.branch,
+    #                 h.status,
+    #                 h.sap_status,
+    #                 h.sap_docentry,
+    #                 h.sap_docnum,
+    #                 h.created_by,
+    #                 h.created_at,
+    #                 s.executed_at AS success_executed_at,
+    #                 s.success_desc,
+    #                 s.json AS sap_response,
+    #                 e.executed_at AS error_executed_at,
+    #                 e.error_desc
+    #             FROM "{tenant_schema}".ik_out_payment_header h
+    #             LEFT JOIN "{tenant_schema}".ik_success s
+    #                 ON s.success_desc ILIKE '%' || h.payment_id || '%'
+    #                 AND s.type = 'OutgoingPayment'
+    #             LEFT JOIN "{tenant_schema}".ik_error e
+    #                 ON e.error_desc ILIKE '%' || h.payment_id || '%'
+    #                 AND e.type = 'OutgoingPayment'
+    #             WHERE {where_clause}
+    #             """
+
+    #             if search:
+    #                 outgoing_query += f"""
+    #                 AND (
+    #                     h.payment_id ILIKE ${len(values)+1}
+    #                     OR h.vendor_id ILIKE ${len(values)+1}
+    #                     OR h.vendor_name ILIKE ${len(values)+1}
+    #                     OR CAST(h.sap_docnum AS TEXT) ILIKE ${len(values)+1}
+    #                 )
+    #                 """
+    #                 values.append(f"%{search}%")
+
+    #             queries.append(outgoing_query)
+
+    #         query = f"""
+    #         SELECT *
+    #         FROM (
+    #             {" UNION ALL ".join(queries)}
+    #         ) report
+    #         ORDER BY created_at DESC
+    #         LIMIT ${len(values)+1}
+    #         OFFSET ${len(values)+2}
+    #         """
+
+    #         values.extend([per_page, (page - 1) * per_page])
+
+    #         rows = await conn.fetch(query, *values)
+
+    #         # -------------------------------------------------
+    #         # POST-PROCESS: keep only success OR error, not both
+    #         # -------------------------------------------------
+    #         result_data = []
+    #         for r in rows:
+    #             row = dict(r)
+
+    #             success_desc = row.pop("success_desc", None)
+    #             sap_response = row.pop("sap_response", None)
+    #             success_executed_at = row.pop("success_executed_at", None)
+
+    #             error_desc = row.pop("error_desc", None)
+    #             error_executed_at = row.pop("error_executed_at", None)
+
+    #             if success_desc:
+    #                 row["executed_at"] = success_executed_at
+    #                 row["success_desc"] = success_desc
+    #                 row["sap_response"] = sap_response
+    #             elif error_desc:
+    #                 row["executed_at"] = error_executed_at
+    #                 row["error_desc"] = error_desc
+    #             else:
+    #                 # neither success nor error recorded yet (pending)
+    #                 row["executed_at"] = None
+
+    #             result_data.append(row)
+
+    #         return {
+    #             "status": "success",
+    #             "count": len(result_data),
+    #             "data": result_data
+    #         }
+
+    @staticmethod
+    async def get_failed_payments(
+        request,
+        db_pool,
+        current_user,
+        page: int = 1,
+        per_page: int = 20
+    ):
+        tenant_schema = getattr(request.state, "schema")
+        user_id = current_user.get("user_id") or current_user.get("userId")
+
+        async with db_pool.acquire() as conn:
+
+            # Get total record count
+            count_query = f"""
+            SELECT COUNT(*)
+            FROM "{tenant_schema}".ik_inc_payment_header h
+            WHERE
+                h.created_by = $1
+                AND h.sap_status = 'Failed'
+            """
+
+            total_records = await conn.fetchval(
+                count_query,
+                str(user_id)
+            )
+
+            total_pages = math.ceil(total_records / per_page) if total_records > 0 else 0
+
+            # Fetch paginated data
+            query = f"""
+            SELECT
+                h.payment_id,
+                h.payment_date,
+                h.customer_id,
+                h.customer_name,
+                h.document_total,
+                h.mode_of_payment,
+                h.branch,
+                h.status,
+                h.sap_status,
+                h.sap_docentry,
+                h.sap_docnum,
+                h.created_by,
+                h.created_at,
+
+                e.error_id,
+                e.executed_at,
+                e.error_desc,
+                e.json AS error_response
+
+            FROM "{tenant_schema}".ik_inc_payment_header h
+
+            LEFT JOIN LATERAL
+            (
+                SELECT
+                    error_id,
+                    executed_at,
+                    error_desc,
+                    json
+                FROM "{tenant_schema}".ik_error e
+                WHERE
+                    e.type = 'IncomingPayment'
+                    AND e.created_by = $1
+                    AND e.created_by = h.created_by
+                    AND e.executed_at >= h.created_at
+                    AND e.executed_at <= h.created_at + INTERVAL '5 seconds'
+                ORDER BY e.executed_at ASC
+                LIMIT 1
+            ) e ON TRUE
+
+            WHERE
+                h.created_by = $1
+                AND h.sap_status = 'Failed'
+
+            ORDER BY h.created_at DESC
+            LIMIT $2
+            OFFSET $3
+            """
+
+            rows = await conn.fetch(
+                query,
+                str(user_id),
+                per_page,
+                (page - 1) * per_page
+            )
+
+            return {
+                "status": "success",
+                "current_page": page,
+                "per_page": per_page,
+                "total_records": total_records,
+                "total_pages": total_pages,
+                "count": len(rows),
+                "data": [dict(row) for row in rows]
+            }
+    @staticmethod
+    async def get_success_payments(
+        request,
+        db_pool,
+        current_user,
+        page: int = 1,
+        per_page: int = 20
+    ):
+        tenant_schema = getattr(request.state, "schema")
+        user_id = current_user.get("user_id") or current_user.get("userId")
+
+        async with db_pool.acquire() as conn:
+
+            # Get total record count
+            count_query = f"""
+            SELECT COUNT(*)
+            FROM "{tenant_schema}".ik_inc_payment_header h
+            WHERE
+                h.created_by = $1
+                AND h.sap_status = 'Posted'
+            """
+
+            total_records = await conn.fetchval(
+                count_query,
+                str(user_id)
+            )
+
+            total_pages = math.ceil(total_records / per_page) if total_records > 0 else 0
+
+            # Fetch paginated data
+            query = f"""
+            SELECT
+                h.payment_id,
+                h.payment_date,
+                h.customer_id,
+                h.customer_name,
+                h.document_total,
+                h.mode_of_payment,
+                h.branch,
+                h.status,
+                h.sap_status,
+                h.sap_docentry,
+                h.sap_docnum,
+                h.created_by,
+                h.created_at,
+
+                s.success_id,
+                s.executed_at,
+                s.success_desc,
+                s.json AS sap_response
+
+            FROM "{tenant_schema}".ik_inc_payment_header h
+
+            LEFT JOIN "{tenant_schema}".ik_success s
+                ON s.success_desc ILIKE '%' || h.payment_id || '%'
+                AND s.type = 'IncomingPayment'
+
+            WHERE
+                h.created_by = $1
+                AND h.sap_status = 'Posted'
+
+            ORDER BY h.created_at DESC
+            LIMIT $2
+            OFFSET $3
+            """
+
+            rows = await conn.fetch(
+                query,
+                str(user_id),
+                per_page,
+                (page - 1) * per_page
+            )
+
+            return {
+                "status": "success",
+                "current_page": page,
+                "per_page": per_page,
+                "total_records": total_records,
+                "total_pages": total_pages,
+                "count": len(rows),
+                "data": [dict(row) for row in rows]
+            }
+    @staticmethod
+    async def get_outgoing_failed_payments(
+        request,
+        db_pool,
+        current_user,
+        page: int = 1,
+        per_page: int = 20
+    ):
+        tenant_schema = getattr(request.state, "schema")
+        user_id = current_user.get("user_id") or current_user.get("userId")
+
+        async with db_pool.acquire() as conn:
+
+            # Get total record count
+            count_query = f"""
+            SELECT COUNT(*)
+            FROM "{tenant_schema}".ik_out_payment_header h
+            WHERE
+                h.created_by = $1
+                AND h.sap_status = 'Failed'
+            """
+
+            total_records = await conn.fetchval(
+                count_query,
+                str(user_id)
+            )
+
+            total_pages = math.ceil(total_records / per_page) if total_records > 0 else 0
+
+            # Fetch paginated data
+            query = f"""
+            SELECT
+                h.payment_id,
+                h.payment_date,
+                h.vendor_id,
+                h.vendor_name,
+                h.document_total,
+                h.branch,
+                h.status,
+                h.sap_status,
+                h.sap_docentry,
+                h.sap_docnum,
+                h.created_by,
+                h.created_at,
+
+                e.error_id,
+                e.executed_at,
+                e.error_desc,
+                e.json AS error_response
+
+            FROM "{tenant_schema}".ik_out_payment_header h
+
+            LEFT JOIN LATERAL
+            (
+                SELECT
+                    error_id,
+                    executed_at,
+                    error_desc,
+                    json
+                FROM "{tenant_schema}".ik_error e
+                WHERE
+                    e.type = 'OutgoingPayment'
+                    AND e.created_by = $1
+                    AND e.created_by = h.created_by
+                    AND e.executed_at >= h.created_at
+                    AND e.executed_at <= h.created_at + INTERVAL '5 seconds'
+                ORDER BY e.executed_at ASC
+                LIMIT 1
+            ) e ON TRUE
+
+            WHERE
+                h.created_by = $1
+                AND h.sap_status = 'Failed'
+
+            ORDER BY h.created_at DESC
+            LIMIT $2
+            OFFSET $3
+            """
+
+            rows = await conn.fetch(
+                query,
+                str(user_id),
+                per_page,
+                (page - 1) * per_page
+            )
+
+            return {
+                "status": "success",
+                "current_page": page,
+                "per_page": per_page,
+                "total_records": total_records,
+                "total_pages": total_pages,
+                "count": len(rows),
+                "data": [dict(row) for row in rows]
+            }
+        
+    @staticmethod
+    async def get_outgoing_success_payments(
+        request,
+        db_pool,
+        current_user,
+        page: int = 1,
+        per_page: int = 20
+    ):
+        tenant_schema = getattr(request.state, "schema")
+        user_id = current_user.get("user_id") or current_user.get("userId")
+
+        async with db_pool.acquire() as conn:
+
+            # Get total record count
+            count_query = f"""
+            SELECT COUNT(*)
+            FROM "{tenant_schema}".ik_out_payment_header h
+            WHERE
+                h.created_by = $1
+                AND h.sap_status = 'Posted'
+            """
+
+            total_records = await conn.fetchval(
+                count_query,
+                str(user_id)
+            )
+
+            total_pages = math.ceil(total_records / per_page) if total_records > 0 else 0
+
+            # Fetch paginated data
+            query = f"""
+            SELECT
+                h.payment_id,
+                h.payment_date,
+                h.vendor_id,
+                h.vendor_name,
+                h.document_total,
+                h.branch,
+                h.status,
+                h.sap_status,
+                h.sap_docentry,
+                h.sap_docnum,
+                h.created_by,
+                h.created_at,
+
+                s.success_id,
+                s.executed_at,
+                s.success_desc,
+                s.json AS sap_response
+
+            FROM "{tenant_schema}".ik_out_payment_header h
+
+            LEFT JOIN "{tenant_schema}".ik_success s
+                ON s.success_desc ILIKE '%' || h.payment_id || '%'
+                AND s.type = 'OutgoingPayment'
+
+            WHERE
+                h.created_by = $1
+                AND h.sap_status = 'Posted'
+
+            ORDER BY h.created_at DESC
+            LIMIT $2
+            OFFSET $3
+            """
+
+            rows = await conn.fetch(
+                query,
+                str(user_id),
+                per_page,
+                (page - 1) * per_page
+            )
+
+            return {
+                "status": "success",
+                "current_page": page,
+                "per_page": per_page,
+                "total_records": total_records,
+                "total_pages": total_pages,
+                "count": len(rows),
+                "data": [dict(row) for row in rows]
+            }
